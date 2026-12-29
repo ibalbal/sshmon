@@ -2,16 +2,22 @@ import SSHMonCore
 import SwiftUI
 
 /// Non-layout-shifting canvas overlays for `LocalPTYSession`:
-/// - Sticky command banner floating at top ONLY when scrolled back (`scrollbackDistance > 0`).
-/// - Writable constrained size HUD, copy/toast pills (opacity-animated only), and jump-to-latest at bottom-trailing.
+/// - Top-leading: sticky command banner ONLY when scrolled back (`scrollbackDistance > 0`).
+/// - Top-trailing: compact floating Liquid Glass status, shared-guest control, broadcast safety,
+///   multiline paste, and OSC 52 confirmation capsules (zero height shift, zero `SIGWINCH`).
+/// - Bottom-trailing: writable constrained size HUD, copy/toast pills, and jump-to-latest.
 struct WorkbenchLocalTerminalCanvasOverlays: View {
     let activeSession: LocalPTYSession
+    var splitContainer: TerminalSplitContainer<LocalPTYSession>? = nil
+    var onRestartSession: () -> Void = {}
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let isDark = (colorScheme == .dark)
+        let appIsDark = (colorScheme == .dark)
+        let isDark = SSHTerminalAppearance.resolvedTheme(from: activeSession.appearanceStore, isDark: appIsDark)
+            .resolvesDark(appIsDark: appIsDark)
         let primaryText = isDark ? Color.white.opacity(0.93) : Color(red: 0.12, green: 0.15, blue: 0.18)
         let secondary = isDark ? Color(red: 0.68, green: 0.71, blue: 0.74) : Color(red: 0.35, green: 0.39, blue: 0.42)
         let lineSeparator = isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.10)
@@ -19,44 +25,90 @@ struct WorkbenchLocalTerminalCanvasOverlays: View {
         let hostOverlay = activeSession.host.overlay
         let hasToastOrCopied = hostOverlay.statusToastMessage != nil || hostOverlay.copiedBannerVisible
 
+        let showInitialStartupPill = !activeSession.isDemo
+            && activeSession.isAwaitingInitialControlClaim
+            && activeSession.isConnecting
+            && activeSession.createFailure == nil
+        let showBroadcast = splitContainer?.isBroadcastInputEnabled == true
+            && splitContainer?.hasSplits == true
+            && splitContainer?.focusedSessionID == activeSession.id
+        let hasLeading = hostOverlay.stickyCommandBanner != nil
+        let hasTrailing = showInitialStartupPill
+            || showBroadcast
+            || WorkbenchLocalTerminalFloatingStatus.hasVisibleContent(for: activeSession)
+            || hostOverlay.pendingMultilinePaste != nil
+            || hostOverlay.pendingOSC52Clipboard != nil
+
         ZStack(alignment: .bottomTrailing) {
-            Color.clear
-                .allowsHitTesting(false)
-                .overlay(alignment: .top) {
-                    VStack(spacing: 6) {
-                        if !activeSession.isDemo,
-                           activeSession.isAwaitingInitialControlClaim,
-                           activeSession.isConnecting,
-                           activeSession.createFailure == nil {
-                            HStack(spacing: 6) {
-                                if reduceMotion {
-                                    Image(systemName: "arrow.triangle.2.circlepath")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(secondary)
-                                } else {
-                                    ProgressView().controlSize(.mini)
-                                }
-                                Text("正在启动本机终端…")
+            TerminalTopFloatingOverlayLayout(
+                hasLeading: hasLeading,
+                hasTrailing: hasTrailing
+            ) {
+                TerminalStickyCommandBannerSlot(
+                    host: activeSession.host,
+                    isDark: isDark,
+                    primaryText: primaryText,
+                    secondary: secondary,
+                    mint: MonitorColor.mint,
+                    lineSeparator: lineSeparator
+                )
+            } trailing: {
+                VStack(alignment: .trailing, spacing: 6) {
+                    if showInitialStartupPill {
+                        HStack(spacing: 6) {
+                            if reduceMotion {
+                                Image(systemName: "arrow.triangle.2.circlepath")
                                     .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(primaryText.opacity(0.92))
+                                    .foregroundStyle(secondary)
+                                    .accessibilityHidden(true)
+                            } else {
+                                ProgressView().controlSize(.mini).accessibilityHidden(true)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(pillBackground, in: Capsule())
-                            .overlay { Capsule().strokeBorder(lineSeparator, lineWidth: 0.75) }
-                            .padding(.top, 10)
-                            .allowsHitTesting(false)
+                            Text("正在启动本机终端…")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(primaryText.opacity(0.92))
                         }
-                        TerminalStickyCommandBannerSlot(
-                            host: activeSession.host,
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .modifier(TerminalFloatingGlassSurface(isDark: isDark, cornerRadius: 15))
+                        .allowsHitTesting(false)
+                    }
+
+                    if let splitContainer, splitContainer.focusedSessionID == activeSession.id {
+                        TerminalBroadcastSafetySlot(
+                            splitContainer: splitContainer,
                             isDark: isDark,
                             primaryText: primaryText,
-                            secondary: secondary,
-                            mint: MonitorColor.mint,
                             lineSeparator: lineSeparator
                         )
                     }
+
+                    WorkbenchLocalTerminalFloatingStatus(
+                        activeSession: activeSession,
+                        isDark: isDark,
+                        primaryText: primaryText,
+                        secondary: secondary,
+                        onRestartSession: onRestartSession
+                    )
+
+                    TerminalMultilinePasteSlot(
+                        host: activeSession.host,
+                        isDark: isDark,
+                        secondary: secondary,
+                        mint: MonitorColor.mint,
+                        lineSeparator: lineSeparator
+                    )
+
+                    MacTerminalOSC52PromptSlot(
+                        host: activeSession.host,
+                        isDark: isDark,
+                        primaryText: primaryText,
+                        secondary: secondary,
+                        mint: MonitorColor.mint,
+                        lineSeparator: lineSeparator
+                    )
                 }
+            }
 
             VStack(alignment: .trailing, spacing: 0) {
                 TerminalViewportFitHUD(

@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
 
+/// Compact floating Liquid Glass confirmation capsule for multi-line terminal pastes.
+/// Lives in the top-trailing overlay stack (zero terminal height shift, zero `SIGWINCH`),
+/// with every action guaranteed a `>= 28×28pt` macOS hit target.
 struct TerminalMultilinePasteSlot: View {
     let host: MacTerminalHostBinding
     let isDark: Bool
@@ -8,48 +11,104 @@ struct TerminalMultilinePasteSlot: View {
     let mint: Color
     let lineSeparator: Color
 
+    private var primaryText: Color {
+        isDark ? Color.white.opacity(0.93) : Color(red: 0.12, green: 0.15, blue: 0.18)
+    }
+
     var body: some View {
         if let pending = host.overlay.pendingMultilinePaste {
-            HStack(spacing: 8) {
-                Image(systemName: "doc.on.clipboard.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.orange)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("确认粘贴 \(pending.lineCount) 行内容到终端？")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    if !pending.preview.isEmpty {
-                        Text(pending.preview)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    header(for: pending)
+                    HStack(spacing: 4) {
+                        pasteButton
+                        pasteAlwaysButton
+                        cancelButton
+                    }
+                    .layoutPriority(1)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    header(for: pending)
+                    HStack(spacing: 4) {
+                        pasteButton
+                        pasteAlwaysButton
+                        cancelButton
                     }
                 }
-                Spacer(minLength: 4)
-                Button("粘贴") {
-                    host.confirmPendingMultilinePaste()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(mint)
-                .controlSize(.mini)
 
-                Button("粘贴且不再提示") {
-                    host.confirmPendingMultilinePaste(disableFuturePrompts: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    header(for: pending)
+                    HStack(spacing: 4) {
+                        pasteButton
+                        cancelButton
+                    }
+                    pasteAlwaysButton
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-
-                Button("取消") {
-                    host.cancelPendingMultilinePaste()
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 10))
-                .foregroundStyle(secondary)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(Color.orange.opacity(isDark ? 0.12 : 0.09))
-            .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
+            .padding(.leading, 11)
+            .padding(.trailing, 6)
+            .padding(.vertical, 5)
+            .modifier(TerminalFloatingGlassSurface(isDark: isDark, cornerRadius: 14, tint: Color.orange.opacity(0.30)))
+        }
+    }
+
+    private func header(for pending: PendingTerminalPaste) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "doc.on.clipboard.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.orange)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("确认粘贴 \(pending.lineCount) 行内容到终端？")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(primaryText)
+                    .lineLimit(1)
+                if !pending.preview.isEmpty {
+                    Text(pending.preview)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .frame(maxWidth: 260, alignment: .leading)
+        }
+    }
+
+    private var pasteButton: some View {
+        TerminalFloatingCapsuleButton(
+            title: "粘贴",
+            systemImage: nil,
+            primaryText: primaryText,
+            isDark: isDark,
+            emphasis: .primary(mint)
+        ) {
+            host.confirmPendingMultilinePaste()
+        }
+    }
+
+    private var pasteAlwaysButton: some View {
+        TerminalFloatingCapsuleButton(
+            title: "粘贴且不再提示",
+            systemImage: nil,
+            primaryText: primaryText,
+            isDark: isDark
+        ) {
+            host.confirmPendingMultilinePaste(disableFuturePrompts: true)
+        }
+    }
+
+    private var cancelButton: some View {
+        TerminalFloatingCapsuleButton(
+            title: "取消",
+            systemImage: nil,
+            primaryText: secondary,
+            isDark: isDark
+        ) {
+            host.cancelPendingMultilinePaste()
         }
     }
 }

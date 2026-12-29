@@ -167,22 +167,19 @@ struct WorkbenchTerminalStageHost: View, Equatable {
     var body: some View {
         ZStack {
             stageBackgroundColor
-            VStack(spacing: 0) {
-                stageTopSlots
-                if let rootNode = configuration.rootNode {
-                    WorkbenchUnifiedSplitTreeView(
-                        node: rootNode,
-                        configuration: configuration,
-                        colorScheme: colorScheme,
-                        isDark: isDark,
-                        primaryText: primaryText,
-                        secondary: secondary,
-                        pillBackground: pillBackground,
-                        lineSeparator: lineSeparator,
-                        reduceMotion: reduceMotion
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+            if let rootNode = configuration.rootNode {
+                WorkbenchUnifiedSplitTreeView(
+                    node: rootNode,
+                    configuration: configuration,
+                    colorScheme: colorScheme,
+                    isDark: isDark,
+                    primaryText: primaryText,
+                    secondary: secondary,
+                    pillBackground: pillBackground,
+                    lineSeparator: lineSeparator,
+                    reduceMotion: reduceMotion
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .foregroundStyle(primaryText)
@@ -196,25 +193,6 @@ struct WorkbenchTerminalStageHost: View, Equatable {
         .onAppear {
             syncAppearance(isDark: colorScheme == .dark)
             bindRemoteShortcutsIfNeeded()
-        }
-    }
-
-    @ViewBuilder
-    private var stageTopSlots: some View {
-        if case .remote(let cfg) = configuration {
-            TerminalBroadcastSafetySlot(
-                splitContainer: cfg.session.splitContainer,
-                isDark: isDark,
-                primaryText: primaryText,
-                lineSeparator: lineSeparator
-            )
-            TerminalMultilinePasteSlot(
-                host: cfg.session.splitContainer.displaySession.host,
-                isDark: isDark,
-                secondary: secondary,
-                mint: MonitorColor.mint,
-                lineSeparator: lineSeparator
-            )
         }
     }
 

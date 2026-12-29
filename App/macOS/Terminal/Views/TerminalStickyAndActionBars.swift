@@ -1,7 +1,8 @@
 import Foundation
 import SwiftUI
 
-/// Sticky OSC 133 command header rendered when scrolled inside a long command's output.
+/// Compact floating OSC 133 sticky command header anchored at top-leading when scrolled inside
+/// a long command's output (adaptive width so it never overlaps top-trailing status capsules).
 struct TerminalStickyCommandBannerSlot: View {
     let host: MacTerminalHostBinding
     let isDark: Bool
@@ -12,55 +13,77 @@ struct TerminalStickyCommandBannerSlot: View {
 
     var body: some View {
         if let banner = host.overlay.stickyCommandBanner {
-            HStack(spacing: 7) {
-                statusBadge(for: banner)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    statusBadge(for: banner)
+                    commandButton(for: banner, showDuration: true)
+                    TerminalFloatingCapsuleButton(
+                        title: "复制输出",
+                        systemImage: "doc.on.doc",
+                        primaryText: mint,
+                        isDark: isDark,
+                        accessibilityHintText: "复制当前命令完整输出",
+                        action: host.copyStickyBannerCommandOutput
+                    )
+                    jumpButton
+                }
 
-                Button(action: host.jumpToStickyBannerPrompt) {
-                    HStack(spacing: 5) {
-                        Text(banner.commandText)
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(primaryText)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        if let dur = banner.durationText {
-                            Text("· \(dur)")
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(secondary)
-                                .fixedSize()
-                        }
+                HStack(spacing: 4) {
+                    statusBadge(for: banner)
+                    commandButton(for: banner, showDuration: false)
+                    Button(action: host.copyStickyBannerCommandOutput) {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(mint)
                     }
+                    .buttonStyle(WorkbenchPressableStyle(cornerRadius: 8, minWidth: 28, minHeight: 28))
+                    .help("复制当前命令完整输出")
+                    .accessibilityLabel("复制当前命令完整输出")
+                    jumpButton
                 }
-                .buttonStyle(.plain)
-                .help("点击跳转至此命令起始提示符行")
-
-                Spacer(minLength: 6)
-
-                Button(action: host.copyStickyBannerCommandOutput) {
-                    Label("复制输出", systemImage: "doc.on.doc")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(mint)
-                }
-                .buttonStyle(.plain)
-                .help("复制当前正在查看的命令完整输出")
-
-                Button(action: host.jumpToStickyBannerPrompt) {
-                    Image(systemName: "arrow.up.to.line")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(secondary)
-                }
-                .buttonStyle(.plain)
-                .help("跳至命令顶部")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .background(
-                (isDark ? Color(red: 0.11, green: 0.13, blue: 0.16).opacity(0.94) : Color(red: 0.94, green: 0.96, blue: 0.98).opacity(0.95))
-            )
-            .overlay(alignment: .bottom) {
-                lineSeparator.frame(height: 0.65)
-            }
+            .padding(.leading, 10)
+            .padding(.trailing, 5)
+            .padding(.vertical, 3)
+            .modifier(TerminalFloatingGlassSurface(isDark: isDark, cornerRadius: 14))
         }
+    }
+
+    private func commandButton(for banner: TerminalStickyCommandBanner, showDuration: Bool) -> some View {
+        Button(action: host.jumpToStickyBannerPrompt) {
+            HStack(spacing: 5) {
+                Text(banner.commandText)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                if showDuration, let dur = banner.durationText {
+                    Text("· \(dur)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(secondary)
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(WorkbenchPressableStyle(cornerRadius: 8, minWidth: 28, minHeight: 28))
+        .frame(maxWidth: 260, alignment: .leading)
+        .help("点击跳转至此命令起始提示符行")
+        .accessibilityLabel("跳转到命令 \(banner.commandText) 顶部")
+    }
+
+    private var jumpButton: some View {
+        Button(action: host.jumpToStickyBannerPrompt) {
+            Image(systemName: "arrow.up.to.line")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(secondary)
+        }
+        .buttonStyle(WorkbenchPressableStyle(cornerRadius: 8, minWidth: 28, minHeight: 28))
+        .help("跳至命令顶部")
+        .accessibilityLabel("跳至命令顶部")
     }
 
     @ViewBuilder
@@ -69,6 +92,7 @@ struct TerminalStickyCommandBannerSlot: View {
             Circle()
                 .fill(TerminalActivityPalette.warmAmber)
                 .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
         } else if let exitCode = banner.exitCode, exitCode != 0 {
             HStack(spacing: 2) {
                 Circle()
@@ -76,17 +100,20 @@ struct TerminalStickyCommandBannerSlot: View {
                     .frame(width: 6, height: 6)
                 Text("\(exitCode)")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(TerminalActivityPalette.coralRed)
             }
+            .accessibilityLabel("退出码 \(exitCode)")
         } else {
             Circle()
                 .fill(mint)
                 .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
         }
     }
 }
 
-/// Prominent safety banner displayed whenever `⌥⌘I` Broadcast Input is active across split panes.
+/// Compact floating safety capsule displayed whenever `⌥⌘I` Broadcast Input is active across splits.
 struct TerminalBroadcastSafetySlot<Pane: TerminalSplitPane>: View {
     let splitContainer: TerminalSplitContainer<Pane>
     let isDark: Bool
@@ -96,33 +123,30 @@ struct TerminalBroadcastSafetySlot<Pane: TerminalSplitPane>: View {
     var body: some View {
         if splitContainer.isBroadcastInputEnabled && splitContainer.hasSplits {
             let tint = TerminalActivityPalette.broadcastAmber
-            HStack(spacing: 8) {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(tint)
-                Text("广播输入已开启 · 键盘与粘贴将同步发送至全部 \(splitContainer.paneCount) 个分屏")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(primaryText)
-                    .lineLimit(1)
-                Spacer(minLength: 6)
-                Button("关闭广播 (⌥⌘I)") {
+            TerminalFloatingCapsuleStrip(
+                symbol: "dot.radiowaves.left.and.right",
+                tint: tint,
+                text: "广播输入已开启 · 同步至 \(splitContainer.paneCount) 个分屏",
+                primaryText: primaryText,
+                isDark: isDark,
+                surfaceTint: tint.opacity(0.45),
+                fixedSingleLineHeight: 34
+            ) {
+                TerminalFloatingCapsuleButton(
+                    title: "关闭广播",
+                    systemImage: "xmark",
+                    primaryText: primaryText,
+                    isDark: isDark,
+                    accessibilityHintText: "关闭广播输入 (⌥⌘I)"
+                ) {
                     splitContainer.setBroadcastInputEnabled(false)
                 }
-                .buttonStyle(.bordered)
-                .tint(tint)
-                .controlSize(.mini)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5.5)
-            .background(tint.opacity(isDark ? 0.16 : 0.11))
-            .overlay(alignment: .bottom) {
-                tint.opacity(0.45).frame(height: 0.75)
             }
         }
     }
 }
 
-/// Inline non-modal action bars for OSC 52 Toast Confirmation and 1-Click Localhost Port Forwarding.
+/// Compact floating non-modal action capsules for OSC 52 confirmation and 1-Click Localhost Forwarding.
 struct TerminalInlineActionPromptsSlot: View {
     let session: SSHTerminalSession
     let isDark: Bool
@@ -132,7 +156,7 @@ struct TerminalInlineActionPromptsSlot: View {
     let lineSeparator: Color
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .trailing, spacing: 6) {
             MacTerminalOSC52PromptSlot(
                 host: session.host,
                 isDark: isDark,
@@ -145,42 +169,60 @@ struct TerminalInlineActionPromptsSlot: View {
             if let localhostReq = session.linkChrome.pendingLocalhostForward {
                 HStack(spacing: 8) {
                     Image(systemName: "point.3.connected.trianglepath.dotted")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(mint)
-                    Text("远端本地服务 :\(localhostReq.remotePort)")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(primaryText)
-                        .fixedSize()
-                    Text(localhostReq.displayURLText)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 6)
-                    Button("一键转发并在浏览器打开") {
-                        session.confirmPendingLocalhostForward()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(mint)
-                    .controlSize(.mini)
+                        .accessibilityHidden(true)
 
-                    Button("直接本机打开") {
-                        session.openPendingLocalhostDirectly()
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("远端本地服务 :\(localhostReq.remotePort)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(primaryText)
+                            .lineLimit(1)
+                        Text(localhostReq.displayURLText)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .frame(maxWidth: 220, alignment: .leading)
 
-                    Button("取消") {
-                        session.dismissPendingLocalhostForward()
+                    HStack(spacing: 4) {
+                        TerminalFloatingCapsuleButton(
+                            title: "转发并打开",
+                            systemImage: nil,
+                            primaryText: primaryText,
+                            isDark: isDark,
+                            emphasis: .primary(mint),
+                            accessibilityHintText: "一键转发并在浏览器打开"
+                        ) {
+                            session.confirmPendingLocalhostForward()
+                        }
+
+                        TerminalFloatingCapsuleButton(
+                            title: "本机打开",
+                            systemImage: nil,
+                            primaryText: primaryText,
+                            isDark: isDark
+                        ) {
+                            session.openPendingLocalhostDirectly()
+                        }
+
+                        TerminalFloatingCapsuleButton(
+                            title: "取消",
+                            systemImage: nil,
+                            primaryText: secondary,
+                            isDark: isDark
+                        ) {
+                            session.dismissPendingLocalhostForward()
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(secondary)
+                    .layoutPriority(1)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(mint.opacity(isDark ? 0.12 : 0.08))
-                .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
+                .padding(.leading, 11)
+                .padding(.trailing, 6)
+                .padding(.vertical, 5)
+                .modifier(TerminalFloatingGlassSurface(isDark: isDark, cornerRadius: 14, tint: mint.opacity(0.28)))
             }
         }
     }

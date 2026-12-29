@@ -102,40 +102,12 @@ struct WorkbenchUnifiedSplitTreeView: View {
                 terminal: resolved.terminal,
                 canvasColor: resolved.canvasColor,
                 isCanvasInteractive: resolved.interactive,
-                topChrome: { leafTopChrome(for: paneID) },
                 canvasOverlay: { leafCanvasOverlay(for: paneID, canvasColor: resolved.canvasColor) }
             )
             .overlay(alignment: .top) { splitTopAccent(for: paneID) }
             .overlay { splitBorderAccent(for: paneID) }
             .clipped()
             .accessibilityIdentifier(WorkbenchStageAccessibility.terminalIdentifier(for: paneID))
-        }
-    }
-
-    @ViewBuilder
-    private func leafTopChrome(for paneID: TerminalPaneID) -> some View {
-        switch configuration {
-        case .remote(let cfg):
-            if let pane = cfg.session.splitContainer.session(for: paneID) {
-                SSHLeafTopChrome(
-                    paneSession: pane,
-                    splitContainer: cfg.session.splitContainer,
-                    isDark: isDark,
-                    primaryText: primaryText,
-                    secondary: secondary,
-                    mint: MonitorColor.mint,
-                    lineSeparator: lineSeparator
-                )
-            }
-        case .local(let tab, let restart):
-            if let pane = tab.session(for: paneID) {
-                VStack(spacing: 0) {
-                    LocalTerminalHostChrome(host: pane.host, splitContainer: tab)
-                    WorkbenchLocalTerminalTopChrome(activeSession: pane) {
-                        restart(pane.id)
-                    }
-                }
-            }
         }
     }
 
@@ -159,9 +131,13 @@ struct WorkbenchUnifiedSplitTreeView: View {
                     connectPane: cfg.connectPane
                 )
             }
-        case .local(let tab, _):
+        case .local(let tab, let restart):
             if let pane = tab.session(for: paneID) {
-                WorkbenchLocalTerminalCanvasOverlays(activeSession: pane)
+                WorkbenchLocalTerminalCanvasOverlays(
+                    activeSession: pane,
+                    splitContainer: tab,
+                    onRestartSession: { restart(pane.id) }
+                )
             }
         }
     }

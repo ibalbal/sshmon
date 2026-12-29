@@ -63,10 +63,6 @@ struct TerminalStageView: View {
         self.connect = connect
     }
 
-    private var activePaneSession: SSHTerminalSession {
-        splitContainer.displaySession
-    }
-
     private var effectiveTabs: [SSHTerminalSession] {
         tabs.isEmpty ? [session] : tabs
     }
@@ -111,42 +107,24 @@ struct TerminalStageView: View {
     }
 
     var body: some View {
-        let focusedPane = activePaneSession
         ZStack {
             canvasColor
-            VStack(spacing: 0) {
-                TerminalBroadcastSafetySlot(
+            if let rootNode = splitContainer.rootNode {
+                SSHSplitTreeView(
+                    node: rootNode,
                     splitContainer: splitContainer,
+                    hostState: hostState,
+                    canvasColor: canvasColor,
                     isDark: isDark,
                     primaryText: primaryText,
-                    lineSeparator: lineSeparator
-                )
-
-                TerminalMultilinePasteSlot(
-                    host: focusedPane.host,
-                    isDark: isDark,
                     secondary: secondary,
                     mint: mint,
-                    lineSeparator: lineSeparator
+                    pillBackground: pillBackground,
+                    lineSeparator: lineSeparator,
+                    reduceMotion: reduceMotion,
+                    connectPane: connectPane
                 )
-
-                if let rootNode = splitContainer.rootNode {
-                    SSHSplitTreeView(
-                        node: rootNode,
-                        splitContainer: splitContainer,
-                        hostState: hostState,
-                        canvasColor: canvasColor,
-                        isDark: isDark,
-                        primaryText: primaryText,
-                        secondary: secondary,
-                        mint: mint,
-                        pillBackground: pillBackground,
-                        lineSeparator: lineSeparator,
-                        reduceMotion: reduceMotion,
-                        connectPane: connectPane
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .foregroundStyle(primaryText)

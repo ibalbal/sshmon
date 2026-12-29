@@ -4,32 +4,28 @@ import SwiftUI
 /// Stable leaf host placing `TerminalEmulatorSurface` at one invariant structural identity across
 /// local ↔ remote switches, started ↔ unstarted transitions, and split/single stage composition.
 ///
-/// Only visible panes are mounted; switching visible tabs updates the existing `TerminalContainer`
-/// via `TerminalEmulator.updateNSView` → `install(terminal:)` instead of tearing down and
-/// recreating the host `NSView` + backing `CALayer`.
-struct TerminalStageLeafHost<TopChrome: View, CanvasOverlay: View>: View {
+/// The terminal canvas ALWAYS occupies 100% of the leaf bounds across all states; interactive
+/// control, status, and confirmation capsules float inside `canvasOverlay` so pane height never
+/// shifts and zero `SIGWINCH` cascades are triggered.
+struct TerminalStageLeafHost<CanvasOverlay: View>: View {
     let paneID: TerminalPaneID
     let terminal: SSHShellView
     let canvasColor: Color
     let isCanvasInteractive: Bool
-    @ViewBuilder let topChrome: () -> TopChrome
     @ViewBuilder let canvasOverlay: () -> CanvasOverlay
 
     var body: some View {
-        VStack(spacing: 0) {
-            topChrome()
-            ZStack(alignment: .bottomTrailing) {
-                TerminalEmulatorSurface(
-                    sessionID: paneID,
-                    view: terminal
-                )
-                    .equatable()
-                    .allowsHitTesting(isCanvasInteractive)
-                    .accessibilityHidden(!isCanvasInteractive)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                canvasOverlay()
-            }
+        ZStack(alignment: .bottomTrailing) {
+            TerminalEmulatorSurface(
+                sessionID: paneID,
+                view: terminal
+            )
+            .equatable()
+            .allowsHitTesting(isCanvasInteractive)
+            .accessibilityHidden(!isCanvasInteractive)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            canvasOverlay()
         }
         .background(canvasColor)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -37,8 +33,8 @@ struct TerminalStageLeafHost<TopChrome: View, CanvasOverlay: View>: View {
 }
 
 /// Reusable remote leaf view composing `TerminalStageLeafHost` (invariant `TerminalEmulatorSurface`
-/// identity across single/split and started/unstarted transitions), real one-pass top chrome,
-/// floating sticky command overlay, and bottom-trailing overlays.
+/// identity across single/split and started/unstarted transitions) with floating top-leading,
+/// top-trailing, and bottom-trailing overlays.
 struct SSHStageLeafView: View {
     let paneSession: SSHTerminalSession
     let splitContainer: TerminalSplitContainer<SSHTerminalSession>
@@ -64,17 +60,6 @@ struct SSHStageLeafView: View {
             terminal: paneSession.terminal,
             canvasColor: canvasColor,
             isCanvasInteractive: paneSession.isCanvasInteractive,
-            topChrome: {
-                SSHLeafTopChrome(
-                    paneSession: paneSession,
-                    splitContainer: splitContainer,
-                    isDark: isDark,
-                    primaryText: primaryText,
-                    secondary: secondary,
-                    mint: mint,
-                    lineSeparator: lineSeparator
-                )
-            },
             canvasOverlay: {
                 SSHLeafCanvasOverlay(
                     paneSession: paneSession,
@@ -116,70 +101,6 @@ struct SSHStageLeafView: View {
     }
 }
 
-struct SSHLeafTopChrome: View {
-    let paneSession: SSHTerminalSession
-    let splitContainer: TerminalSplitContainer<SSHTerminalSession>
-    let isDark: Bool
-    let primaryText: Color
-    let secondary: Color
-    let mint: Color
-    let lineSeparator: Color
-
-    var body: some View {
-        let isFocused = (splitContainer.focusedSessionID == paneSession.id)
-        let isBroadcast = splitContainer.isBroadcastInputEnabled
-        VStack(spacing: 0) {
-            if splitContainer.hasCrossServerPanes {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(paneSession.tabActivityState.accentTint(mint: mint))
-                        .frame(width: 5.5, height: 5.5)
-                    Text(cleanLabel(paneSession.server.displayName))
-                        .font(.system(size: 10.5, weight: isFocused ? .semibold : .medium))
-                        .foregroundStyle(isFocused ? primaryText : secondary)
-                        .lineLimit(1)
-                    if !paneSession.compactDirectoryLabel.isEmpty {
-                        Text("· \(paneSession.compactDirectoryLabel)")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(secondary.opacity(0.8))
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    if isBroadcast {
-                        Image(systemName: "dot.radiowaves.left.and.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(TerminalActivityPalette.broadcastAmber)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 21)
-                .background(isDark ? Color.white.opacity(0.035) : Color.black.opacity(0.03))
-                .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
-                .contentShape(Rectangle())
-                .onTapGesture { splitContainer.focus(paneSession.id) }
-            }
-
-            TerminalSessionStatusBanner(
-                session: paneSession,
-                isDark: isDark,
-                primaryText: primaryText,
-                secondary: secondary,
-                mint: mint,
-                lineSeparator: lineSeparator
-            )
-
-            TerminalInlineActionPromptsSlot(
-                session: paneSession,
-                isDark: isDark,
-                primaryText: primaryText,
-                secondary: secondary,
-                mint: mint,
-                lineSeparator: lineSeparator
-            )
-        }
-    }
-}
-
 struct SSHLeafCanvasOverlay: View {
     let paneSession: SSHTerminalSession
     let splitContainer: TerminalSplitContainer<SSHTerminalSession>
@@ -195,6 +116,15 @@ struct SSHLeafCanvasOverlay: View {
     let connectPane: (SSHTerminalSession) -> Void
 
     var body: some View {
+        let isFocused = (splitContainer.focusedSessionID == paneSession.id)
+        let hasLeading = splitContainer.hasCrossServerPanes
+            || (paneSession.isCanvasInteractive && paneSession.host.overlay.stickyCommandBanner != nil)
+        let hasBroadcast = isFocused && splitContainer.isBroadcastInputEnabled && splitContainer.hasSplits
+        let hasTrailing = hasBroadcast
+            || TerminalSessionStatusBanner.hasVisibleContent(for: paneSession)
+            || paneSession.host.overlay.pendingMultilinePaste != nil
+            || paneSession.host.overlay.pendingOSC52Clipboard != nil
+            || paneSession.linkChrome.pendingLocalhostForward != nil
         ZStack(alignment: .bottomTrailing) {
             if !paneSession.isCanvasInteractive {
                 unstartedView
@@ -206,10 +136,17 @@ struct SSHLeafCanvasOverlay: View {
                             splitContainer.focus(paneSession.id)
                         }
                     }
-            } else {
-                Color.clear
-                    .allowsHitTesting(false)
-                    .overlay(alignment: .top) {
+            }
+
+            TerminalTopFloatingOverlayLayout(
+                hasLeading: hasLeading,
+                hasTrailing: hasTrailing
+            ) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if splitContainer.hasCrossServerPanes {
+                        crossServerBadge(isFocused: isFocused)
+                    }
+                    if paneSession.isCanvasInteractive {
                         TerminalStickyCommandBannerSlot(
                             host: paneSession.host,
                             isDark: isDark,
@@ -219,6 +156,41 @@ struct SSHLeafCanvasOverlay: View {
                             lineSeparator: lineSeparator
                         )
                     }
+                }
+            } trailing: {
+                VStack(alignment: .trailing, spacing: 6) {
+                    if isFocused {
+                        TerminalBroadcastSafetySlot(
+                            splitContainer: splitContainer,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            lineSeparator: lineSeparator
+                        )
+                    }
+                    TerminalSessionStatusBanner(
+                        session: paneSession,
+                        isDark: isDark,
+                        primaryText: primaryText,
+                        secondary: secondary,
+                        mint: mint,
+                        lineSeparator: lineSeparator
+                    )
+                    TerminalMultilinePasteSlot(
+                        host: paneSession.host,
+                        isDark: isDark,
+                        secondary: secondary,
+                        mint: mint,
+                        lineSeparator: lineSeparator
+                    )
+                    TerminalInlineActionPromptsSlot(
+                        session: paneSession,
+                        isDark: isDark,
+                        primaryText: primaryText,
+                        secondary: secondary,
+                        mint: mint,
+                        lineSeparator: lineSeparator
+                    )
+                }
             }
 
             TerminalFloatingOverlayPills(
@@ -233,6 +205,42 @@ struct SSHLeafCanvasOverlay: View {
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func crossServerBadge(isFocused: Bool) -> some View {
+        let isBroadcast = splitContainer.isBroadcastInputEnabled
+        return Button {
+            splitContainer.focus(paneSession.id)
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(paneSession.tabActivityState.accentTint(mint: mint))
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+                Text(cleanLabel(paneSession.server.displayName))
+                    .font(.system(size: 11, weight: isFocused ? .semibold : .medium))
+                    .foregroundStyle(isFocused ? primaryText : secondary)
+                    .lineLimit(1)
+                if !paneSession.compactDirectoryLabel.isEmpty {
+                    Text("· \(paneSession.compactDirectoryLabel)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(secondary.opacity(0.85))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                if isBroadcast {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(TerminalActivityPalette.broadcastAmber)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(WorkbenchPressableStyle(cornerRadius: 12, minWidth: 28, minHeight: 28))
+        .modifier(TerminalFloatingGlassSurface(isDark: isDark, cornerRadius: 12))
+        .accessibilityLabel("切换到 \(cleanLabel(paneSession.server.displayName)) 分屏")
     }
 
     @ViewBuilder
