@@ -149,6 +149,9 @@ extension WorkbenchTopBar {
                     systemImage: "text.bubble"
                 )
             }
+            Button(action: onToggleCopilotBar) {
+                Label("灵魂副驾指令栏  ⇧⌘L", systemImage: "cpu")
+            }
             Divider()
             Button(action: onOpenWorktrees) {
                 Label("Git Worktrees…  ⌥⌘W", systemImage: "arrow.triangle.branch")

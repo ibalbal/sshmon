@@ -228,6 +228,7 @@ struct WorkbenchRootView: View {
                         model.presentCommandPalette(in: ownerWindow)
                     },
                     onToggleCommandBar: { model.toggleWorkbenchCommandBar(in: ownerWindow) },
+                    onToggleCopilotBar: { model.toggleWorkbenchCopilotBar(in: ownerWindow) },
                     onOpenWorktrees: { state.worktreeSheetPresented = true },
                     onOpenOrchestration: { model.openWorkbenchOrchestration(.dagCanvas, in: ownerWindow) },
                     onOpenSandboxPlanner: { model.openWorkbenchSandboxPlanner(in: ownerWindow) },

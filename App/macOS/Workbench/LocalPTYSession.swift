@@ -466,7 +466,10 @@ final class LocalPTYSession: Identifiable {
                     abs(self?.terminal.subrowOffset ?? 0) > 1e-4
                 },
                 commandFinished: { [weak self] completion in
-                    Task { @MainActor [weak self] in self?.onCommandFinished?(completion) }
+                    Task { @MainActor [weak self] in
+                        guard let self, self.core?.instanceID == completion.coreInstanceID else { return }
+                        self.onCommandFinished?(completion)
+                    }
                 }
             )
         }

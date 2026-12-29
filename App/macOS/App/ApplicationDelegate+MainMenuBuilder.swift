@@ -44,6 +44,7 @@ extension ApplicationDelegate {
         menu.addItem(makeMenuItem(menuTr("在当前路径新建标签页"), #selector(newTerminalTabInCurrentDirectory(_:)), "t", [.command, .shift]))
         menu.addItem(.separator())
         menu.addItem(makeMenuItem("召唤 / 聚焦 Bot 指令栏", #selector(toggleWorkbenchCommandBar(_:)), "k"))
+        menu.addItem(makeMenuItem("召唤 / 收起灵魂副驾指令栏", #selector(toggleWorkbenchCopilotBar(_:)), "l", [.command, .shift]))
         menu.addItem(makeMenuItem(menuTr("命令面板与代码片段库…"), #selector(openCommandPalette(_:)), "p", [.command, .shift]))
         menu.addItem(makeMenuItem(menuTr("快速跳转服务器 / 会话…"), #selector(openCommandPalette(_:)), "o"))
         menu.addItem(.separator())

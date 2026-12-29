@@ -127,7 +127,13 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
     private func reportCommands(of pane: Pane) {
         let id = pane.id
         pane.onCommandFinished = { [weak self, weak pane] completion in
-            guard let self, let pane, self.contains(id), let core = pane.core else { return }
+            guard let self,
+                  let pane,
+                  self.contains(id),
+                  let core = pane.core,
+                  core.instanceID == completion.coreInstanceID else {
+                return
+            }
             self.onPaneCommandFinished?(.init(tabID: self.id, core: core, completion: completion))
         }
     }
