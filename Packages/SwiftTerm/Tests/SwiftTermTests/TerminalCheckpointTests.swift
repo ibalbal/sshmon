@@ -197,9 +197,9 @@ final class TerminalCheckpointTests: XCTestCase {
     }
 
     func testMidQueryCheckpointEmitsOneReplyOnContinuation() throws {
-        let source = TerminalStateGuard()
+        let source = TerminalStateGuard(options: .init(queryResponsePolicy: .localFull))
         source.withLock { $0.feed(text: "\u{1b}[1m\u{1b}P$qm") }
-        let restored = TerminalStateGuard()
+        let restored = TerminalStateGuard(options: .init(queryResponsePolicy: .localFull))
         try restored.restoreState(source.serializeState())
         XCTAssertTrue(restored.drainEvents().isEmpty)
         for state in [source, restored] { state.withLock { $0.feed(text: "\u{1b}\\") } }

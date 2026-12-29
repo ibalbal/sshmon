@@ -1,0 +1,7 @@
+{
+  "mode": "bypassStrict",
+  "allowPublicDnsFallback": false,
+  "allowPublicStun": false,
+  "allowCoordinatorStun": true,
+  "canonicalHostKey": "srv-prod-01"
+}

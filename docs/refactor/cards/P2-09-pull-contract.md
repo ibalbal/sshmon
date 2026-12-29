@@ -86,3 +86,18 @@
 - 2026-12-17 D5b：App 供材时的**端点匹配以 `recordId` + `role` + `index` + `credentialRevision` 为准**；`host` / `port` / `username` 只作展示与日志，不参与匹配（ssh_config 别名经 netd 解析后地址可能与 App 记录不同）。完整父链按各级 recordId 核对。
 - 2026-12-17 fix2（用户要求一并修复，取代先前「不可证明」裁定）：OpenSSH 引擎下 `authMethod=password` 以 `LogLevel=VERBOSE` 认证阶段输出的 `Authenticated to … using "<method>"` 作为实际方法证明（经现有认证 stderr 脱敏通道解析，不公开原文）；方法不是 `password`（含 `none`）→ 该次认证失败、不提交连接；未取得证明行 → 同样失败。sshcore 引擎保持原强制检查。
 - 2026-12-17 审查分级（用户确认）：P0 仅限安全 / 数据丢失 / 材料错给；P1 仅限用户可见功能失败；理论竞态、极窄窗口、威胁模型外问题为 P2 进 BACKLOG。
+
+## 附：ACC M0 契约修订（2026-12-26 冻结，以 [`ACC-00-interface.md`](ACC-00-interface.md) 为准）
+- **连接键所有者替换（替代 §2 `AccountScope + AccountGeneration`）**：
+  - 去除「Mesh 账号拥有本机连接」前提，`ConnKey` 前缀改为纯值可比较的 `ConnScopeKey`（见 `ACC-00-interface.md §5.1`）：
+    - `ScopeLocal(LocalHostID)`：本机直连 SSH、纯 SSH 跳板链，跨离线、登出、换号完全连续。
+    - `ScopeMesh(LocalHostID, ServerFingerprint, UserID, OnlineSessionID)`：任一跳依赖 Mesh 传输（`HOST_SSH`、`SUBNET_TCP`、经 Mesh 跳板再 SSH、原生 Mesh PTY/SFTP/metrics）的完整依赖链均归属该次 `OnlineSessionID`，**按完整路径依赖判定，禁止仅按最终 `RouteKind` 判定**；对应上线关闭时原子作废并回收，禁止借新登录网络继续执行。
+  - 规划产物（`RoutePlan` / `Ticket` / `BusinessOwner`）携带 `BoundConnectionScope{Key: ConnScopeKey, Dependency: MeshNetworkDependency}`，不可替换的内部网络依赖贯穿拨号、跳板、恢复、转发、SFTP、监控与 OpenSSH helper；删除全局 `AdvanceAccount`、`MeshDaemonController.switchAccount`、Swift `AirTTYCredentialBinding` 全局切号作废与动态 `connsvc_hooks.current()`。
+- **全部 P2-09 安全与复用不变量保持不变**：
+  - §3 两个提交边界（传输提交边界、业务提交边界）、记录退役顺序与跳板级联退役、`AuthIdentity` 实证恢复；
+  - §4 定向 `AirTTY-Instance` provider（本机长期登记，每次 flight 再绑定不可变的 `ConnectionScope`）、供材条件（含 `recordId + role + index + credentialRevision` + 完整父链 + 活动请求）；
+  - §5 三条威胁模型保证（他方/CLI 不能触发 App 取材或弹窗；复用限同 `ConnectionScope + ReuseDomain`；入站 peer / guest 永不取材、永不借用本机连接池）；
+  - §6 `credentialRevision` 与存储版本分离、fix2 OpenSSH `LogLevel=VERBOSE` 密码实证；
+  - §7–§8 配置切换与恢复语义（其中「账号切换」触发的作废范围收窄为 `Mesh(MeshPrincipal, OnlineSessionID)` 作用域，不再波及 `Local(LocalHostID)` 直连业务）；
+  - D5a 未登录时本机直连 SSH 归 `Local(LocalHostID)` 作用域照常可用。
+- **信任别名与回归门**：`mesh/conn/trust_name.go` 的 Mesh 信任别名扩展至 `ServerIdentity + TargetDeviceIdentity` 域；ACC M3 必须把隐私审计 P0-2（OpenSSH `GSSAPIDelegateCredentials=no` 与 `SetEnv` 中和）的真实 `ssh -G` 及 ControlMaster 用例纳入回归门；协议主版本升级见 `P2-11-interface.md` 补丁 G。

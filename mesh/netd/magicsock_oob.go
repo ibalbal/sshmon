@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/quic-go/quic-go"
+
+	"sshmon/mesh/conn/bypass"
 )
 
 const (
@@ -95,9 +97,20 @@ func (m *MagicSock) registerAuxSocket(aux *auxSocket) {
 	if m == nil || aux == nil || aux.id == 0 {
 		return
 	}
+	select {
+	case <-aux.closed:
+		return
+	default:
+	}
 	m.auxByIDMu.Lock()
 	if m.auxByID == nil {
 		m.auxByID = make(map[uint64]*auxSocket)
+	}
+	select {
+	case <-aux.closed:
+		m.auxByIDMu.Unlock()
+		return
+	default:
 	}
 	m.auxByID[aux.id] = aux
 	m.auxByIDMu.Unlock()
@@ -122,26 +135,31 @@ func (m *MagicSock) lookupAuxByID(auxID uint64) *auxSocket {
 	return aux
 }
 
-func (m *MagicSock) resolveAuxFromAddr(addr net.Addr) (*auxSocket, *net.UDPAddr) {
+func (m *MagicSock) resolveAuxFromAddr(addr net.Addr) (*auxSocket, *net.UDPAddr, bool) {
 	switch a := addr.(type) {
 	case auxUDPAddr:
-		return a.aux, a.UDP
+		return a.aux, a.UDP, true
 	case *auxUDPAddr:
 		if a != nil {
-			return a.aux, a.UDP
+			return a.aux, a.UDP, true
 		}
+		return nil, nil, true
 	case *net.UDPAddr:
 		if a != nil {
 			if origZone, id, ok := decodeAuxZone(a.Zone); ok {
 				if aux := m.lookupAuxByID(id); aux != nil {
 					ipCopy := make(net.IP, len(a.IP))
 					copy(ipCopy, a.IP)
-					return aux, &net.UDPAddr{IP: ipCopy, Port: a.Port, Zone: origZone}
+					return aux, &net.UDPAddr{IP: ipCopy, Port: a.Port, Zone: origZone}, true
 				}
+				// Address explicitly encodes an aux socket ID that was closed/evicted:
+				// report isAux=true with nil aux so callers fail closed instead of falling
+				// back to the primary UDP socket.
+				return nil, nil, true
 			}
 		}
 	}
-	return nil, nil
+	return nil, nil, false
 }
 
 func (m *MagicSock) toOOBUDPAddr(addr net.Addr) *net.UDPAddr {
@@ -174,7 +192,7 @@ func (m *MagicSock) toOOBUDPAddr(addr net.Addr) *net.UDPAddr {
 	case *net.UDPAddr:
 		return a
 	default:
-		if ua, err := net.ResolveUDPAddr("udp", addr.String()); err == nil {
+		if ua, ok := parseLiteralUDPAddr(addr.String()); ok {
 			return ua
 		}
 		return nil
@@ -302,7 +320,13 @@ func (m *MagicSock) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int, int, err
 	if m.relayOnly {
 		return 0, 0, errDirectDisabled
 	}
-	if aux, realUDP := m.resolveAuxFromAddr(addr); aux != nil && realUDP != nil {
+	if aux, realUDP, isAux := m.resolveAuxFromAddr(addr); isAux {
+		if aux == nil || realUDP == nil {
+			return 0, 0, bypass.RouteUnavailable(bypass.EgressMeshPeer, "aux socket closed or superseded", nil)
+		}
+		if err := m.checkAuxUDPWrite(aux, realUDP, bypass.EgressMeshPeer); err != nil {
+			return 0, 0, err
+		}
 		cleanOOB := filterNonPktInfoOOB(oob)
 		return writeConnMsgUDP(aux.conn, b, cleanOOB, normalizeUDPAddrForIPv4Socket(aux.ipv4Only, realUDP))
 	}
@@ -312,7 +336,11 @@ func (m *MagicSock) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int, int, err
 
 func (m *MagicSock) writePrimaryMsgUDP(b, oob []byte, dst *net.UDPAddr) (int, int, error) {
 	isV4 := len(dst.IP) == net.IPv4len || dst.IP.To4() != nil
-	if !isV4 && m.udp6Conn != nil {
+	useV6 := !isV4 && m.udp6Conn != nil
+	if err := m.checkPrimaryUDPWrite(dst, useV6, bypass.EgressMeshPeer); err != nil {
+		return 0, 0, err
+	}
+	if useV6 {
 		cleanOOB := filterNonPktInfoOOB(oob)
 		n, oobn, err := writeConnMsgUDP(m.udp6Conn, b, cleanOOB, dst)
 		if m.boundIfIdx6.Load() > 0 {

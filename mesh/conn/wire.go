@@ -8,7 +8,7 @@ import (
 	"sshmon/mesh/sshcore"
 )
 
-// ErrorCode is the frozen set of connection error codes (P1-00 §8 Q10).
+// ErrorCode is the frozen set of connection and ACC error codes (P1-00 §8 Q10, ACC-00-interface.md §3.5).
 type ErrorCode string
 
 const (
@@ -36,6 +36,26 @@ const (
 	// middleware returns it before any handler runs, so the request did not execute.
 	ErrCodeHelloRequired ErrorCode = "helloRequired"
 	ErrCodeInternal      ErrorCode = "internal"
+
+	// ACC error codes (18 new + existing upgradeRequired = 19 frozen ACC codes, §3.5).
+	ErrCodeOffline                  ErrorCode = "offline"
+	ErrCodeOnlineSessionClosed      ErrorCode = "onlineSessionClosed"
+	ErrCodeAuthorizationUnavailable ErrorCode = "authorizationUnavailable"
+	ErrCodeAuthorizationStale       ErrorCode = "authorizationStale"
+	ErrCodeDevicePendingApproval    ErrorCode = "devicePendingApproval"
+	ErrCodeDeviceRemoved            ErrorCode = "deviceRemoved"
+	ErrCodeAccessDenied             ErrorCode = "accessDenied"
+	ErrCodeAccessRevoked            ErrorCode = "accessRevoked"
+	ErrCodeGrantExpired             ErrorCode = "grantExpired"
+	ErrCodeResourceScopeMismatch    ErrorCode = "resourceScopeMismatch"
+	ErrCodeConfirmationExpired      ErrorCode = "confirmationExpired"
+	ErrCodeInteractionUnavailable   ErrorCode = "interactionUnavailable"
+	ErrCodeAccessLimitReached       ErrorCode = "accessLimitReached"
+	ErrCodeResumeUnavailable        ErrorCode = "resumeUnavailable"
+	ErrCodeImpactChanged            ErrorCode = "impactChanged"
+	ErrCodePrivacyModeConflict      ErrorCode = "privacyModeConflict"
+	ErrCodeTOTPRequired             ErrorCode = "totpRequired"
+	ErrCodeTwoFactorRequired        ErrorCode = "twoFactorRequired"
 )
 
 // Valid reports whether c is one of the frozen codes.
@@ -45,29 +65,47 @@ func (c ErrorCode) Valid() bool {
 		ErrCodeHostKeyRevoked, ErrCodeCancelled, ErrCodeTimedOut, ErrCodeUnreachable,
 		ErrCodeRouteUnavailable, ErrCodeUpgradeRequired, ErrCodePolicyDenied, ErrCodeMaxSessions, ErrCodeOpenSSHRequired,
 		ErrCodeOpenSSHUnsupported, ErrCodeOutputLimitExceeded, ErrCodeScriptTooLarge,
-		ErrCodeSessionNotFound, ErrCodeSessionTerminated, ErrCodeTrustReadOnly, ErrCodeInvalidRequest, ErrCodeHelloRequired, ErrCodeInternal:
+		ErrCodeSessionNotFound, ErrCodeSessionTerminated, ErrCodeTrustReadOnly, ErrCodeInvalidRequest, ErrCodeHelloRequired, ErrCodeInternal,
+		ErrCodeOffline, ErrCodeOnlineSessionClosed, ErrCodeAuthorizationUnavailable, ErrCodeAuthorizationStale,
+		ErrCodeDevicePendingApproval, ErrCodeDeviceRemoved, ErrCodeAccessDenied, ErrCodeAccessRevoked,
+		ErrCodeGrantExpired, ErrCodeResourceScopeMismatch, ErrCodeConfirmationExpired, ErrCodeInteractionUnavailable,
+		ErrCodeAccessLimitReached, ErrCodeResumeUnavailable, ErrCodeImpactChanged, ErrCodePrivacyModeConflict,
+		ErrCodeTOTPRequired, ErrCodeTwoFactorRequired:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // Retryable reports the frozen retry classification for c.
+// Uses an explicit exhaustive switch so unknown codes always return false, and among the
+// 19 ACC codes only authorizationUnavailable is retryable (§3.5).
 func (c ErrorCode) Retryable() bool {
 	switch c {
+	case ErrCodeTimedOut, ErrCodeUnreachable, ErrCodeRouteUnavailable,
+		ErrCodeMaxSessions, ErrCodeHelloRequired, ErrCodeInternal,
+		ErrCodeAuthorizationUnavailable:
+		return true
 	case ErrCodeAuthRequired, ErrCodeAuthFailed, ErrCodeHostKeyUnknown, ErrCodeHostKeyChanged,
 		ErrCodeHostKeyRevoked, ErrCodeInvalidRequest, ErrCodeOpenSSHRequired, ErrCodeOpenSSHUnsupported,
-		ErrCodeScriptTooLarge, ErrCodeOutputLimitExceeded, ErrCodeSessionNotFound, ErrCodeSessionTerminated, ErrCodeCancelled,
-		ErrCodeTrustReadOnly, ErrCodeUpgradeRequired, ErrCodePolicyDenied:
+		ErrCodeScriptTooLarge, ErrCodeOutputLimitExceeded, ErrCodeSessionNotFound, ErrCodeSessionTerminated,
+		ErrCodeCancelled, ErrCodeTrustReadOnly, ErrCodeUpgradeRequired, ErrCodePolicyDenied,
+		ErrCodeOffline, ErrCodeOnlineSessionClosed, ErrCodeAuthorizationStale, ErrCodeDevicePendingApproval,
+		ErrCodeDeviceRemoved, ErrCodeAccessDenied, ErrCodeAccessRevoked, ErrCodeGrantExpired,
+		ErrCodeResourceScopeMismatch, ErrCodeConfirmationExpired, ErrCodeInteractionUnavailable,
+		ErrCodeAccessLimitReached, ErrCodeResumeUnavailable, ErrCodeImpactChanged,
+		ErrCodePrivacyModeConflict, ErrCodeTOTPRequired, ErrCodeTwoFactorRequired:
+		return false
+	default:
 		return false
 	}
-	return true
 }
 
-// UnmarshalJSON rejects unknown codes.
+// UnmarshalJSON rejects unknown or non-string codes.
 func (c *ErrorCode) UnmarshalJSON(data []byte) error {
-	var s string
-	if err := json.Unmarshal(data, &s); err != nil {
-		return fmt.Errorf("error code must be a JSON string: %w", err)
+	s, err := unmarshalStrictString(data, "error code")
+	if err != nil {
+		return err
 	}
 	if !ErrorCode(s).Valid() {
 		return fmt.Errorf("invalid error code %q", s)
@@ -124,10 +162,22 @@ type EnvironmentRequest struct {
 
 // Preferences is the JSON payload for GET and PUT /v1/conn/preferences.
 type Preferences struct {
+	// BypassTUN is the global Direct-SSH TUN bypass default (default false on desktop;
+	// decoupled from MeshBypassTUN per HARD-P0-5 / ACC-00-interface.md §4.3).
 	BypassTUN bool                      `json:"bypassTUN"`
 	PerHost   map[string]BypassOverride `json:"perHost"`
 	// BypassTUNSupported is response-only (PlatformCaps.BypassTUN); ignored on PUT.
 	BypassTUNSupported bool `json:"bypassTUNSupported"`
+	// MeshBypassTUN enables TUN bypass for global Mesh purposes (peer UDP, coordination
+	// HTTP/WS, relay UDP/WSS, STUN, DNS). Completely decoupled from Direct-SSH BypassTUN
+	// and PerHost overrides; defaults to false.
+	MeshBypassTUN bool `json:"meshBypassTUN,omitempty"`
+	// StrictEgress enforces fail-closed EgressBypassStrict (returns routeUnavailable instead
+	// of falling back to OS/TUN when physical bind or authorized DNS fails). Defaults to false.
+	StrictEgress bool `json:"strictEgress,omitempty"`
+	// AllowPublicDNSFallback explicitly opts into third-party public DNS fallback
+	// (223.5.5.5, 119.29.29.29, 1.1.1.1, 8.8.8.8) when bypassing Fake-IP TUN proxies. Defaults to false.
+	AllowPublicDNSFallback bool `json:"allowPublicDNSFallback,omitempty"`
 }
 
 // ForwardsStatusQuery snapshots URL query parameters for GET /v1/conn/forwards/status?serverId=.

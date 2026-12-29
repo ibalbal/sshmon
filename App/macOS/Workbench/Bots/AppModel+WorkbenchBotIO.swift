@@ -60,6 +60,7 @@ extension AppModel {
     /// Bots are bound to tabs. Every tab, local or remote, reports its panes' finished
     /// commands here; the bot bound to the tab, if any, records them.
     func syncBotCommandCompletion(_ event: TerminalTabCommandCompletion) {
+        notifyCopilotCommandFinished(event)
         guard workbenchBotStore.bot(owningSession: event.tabID) != nil else { return }
         Task { @MainActor [weak self, weak core = event.core] in
             guard let self, let core else { return }

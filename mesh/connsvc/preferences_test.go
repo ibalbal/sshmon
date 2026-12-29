@@ -19,24 +19,24 @@ func TestPreferencesPersistAcrossRestart(t *testing.T) {
 	path := filepath.Join(dir, preferencesFile)
 	hooks := Hooks{StateDir: dir, Caps: conn.PlatformCaps{BypassTUN: true}}
 	first := newHTTPContractService(t, hooks)
-	if prefs := first.Preferences(); !prefs.BypassTUN || !prefs.BypassTUNSupported || len(prefs.PerHost) != 0 {
+	if prefs := first.Preferences(); prefs.BypassTUN || !prefs.BypassTUNSupported || prefs.MeshBypassTUN || prefs.StrictEgress || prefs.AllowPublicDNSFallback || len(prefs.PerHost) != 0 {
 		t.Fatalf("default preferences = %+v", prefs)
 	}
-	put := requestHTTP(t, first, http.MethodPut, "preferences", []byte(`{"bypassTUN":false,"perHost":{"new":"off"}}`))
+	put := requestHTTP(t, first, http.MethodPut, "preferences", []byte(`{"bypassTUN":true,"perHost":{"new":"off"},"meshBypassTUN":true,"strictEgress":true,"allowPublicDNSFallback":true}`))
 	if put.Code != http.StatusOK {
 		t.Fatalf("PUT preferences: %d %s", put.Code, put.Body)
 	}
 	first.Close()
 
 	var disk map[string]json.RawMessage
-	if exists, err := readPreferenceJSON(path, &disk); err != nil || !exists || len(disk) != 2 || string(disk["bypassTUN"]) != "false" || disk["perHost"] == nil {
+	if exists, err := readPreferenceJSON(path, &disk); err != nil || !exists || string(disk["schemaVersion"]) != "2" || string(disk["bypassTUN"]) != "true" || string(disk["meshBypassTUN"]) != "true" || string(disk["strictEgress"]) != "true" || string(disk["allowPublicDNSFallback"]) != "true" || disk["perHost"] == nil {
 		t.Fatalf("persisted preferences = %s (%v)", disk, err)
 	}
 	if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("persisted preferences permissions = %v (%v)", info, err)
 	}
 	second := newHTTPContractService(t, hooks)
-	if prefs := second.Preferences(); prefs.BypassTUN || len(prefs.PerHost) != 1 || prefs.PerHost["new"] != proto.BypassOff {
+	if prefs := second.Preferences(); !prefs.BypassTUN || !prefs.MeshBypassTUN || !prefs.StrictEgress || !prefs.AllowPublicDNSFallback || len(prefs.PerHost) != 1 || prefs.PerHost["new"] != proto.BypassOff {
 		t.Fatalf("reloaded preferences: %+v", prefs)
 	}
 }
@@ -53,12 +53,12 @@ func TestPreferenceWriteFailureDoesNotPublish(t *testing.T) {
 	updates := 0
 	cancel := s.OnPreferencesChanged(func(conn.Preferences) { updates++ })
 	defer cancel()
-	response := requestHTTP(t, s, http.MethodPut, "preferences", []byte(`{"bypassTUN":false,"perHost":{"host":"on"}}`))
+	response := requestHTTP(t, s, http.MethodPut, "preferences", []byte(`{"bypassTUN":true,"perHost":{"host":"on"}}`))
 	api := decodeHTTPContract[conn.APIError](t, response.Body.Bytes())
 	if response.Code != http.StatusInternalServerError || api.Code != conn.ErrCodeInternal {
 		t.Fatalf("failed write returned %d %+v", response.Code, api)
 	}
-	if prefs := s.Preferences(); !prefs.BypassTUN || len(prefs.PerHost) != 0 || updates != 1 {
+	if prefs := s.Preferences(); prefs.BypassTUN || len(prefs.PerHost) != 0 || updates != 1 {
 		t.Fatalf("failed write published %+v after %d notifications", prefs, updates)
 	}
 	if paths, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".conn-preferences-*")); len(paths) != 0 {

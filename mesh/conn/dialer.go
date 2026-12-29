@@ -25,6 +25,8 @@ type NetDialerConfig struct {
 	// TCP opens plain or TUN-bypassed TCP. Defaults to bypass.Dial; tests inject
 	// an in-memory network here.
 	TCP func(ctx context.Context, network, addr string, o bypass.DialOptions) (net.Conn, bypass.Bound, error)
+	// EgressPolicy is the single centralized HARD-P0-5 egress policy consulted for direct-SSH dials.
+	EgressPolicy bypass.EgressPolicy
 	// Timeout bounds one hop dial when the context has no deadline (default 15s).
 	Timeout time.Duration
 }
@@ -75,14 +77,6 @@ func (d *NetDialer) DialHop(ctx context.Context, addr string, hint sshcore.Trans
 
 	peerID := strings.TrimSpace(hint.PeerNodeID)
 	info := RouteInfo{Engine: proto.EngineSSHCore, RTTms: -1}
-	if hint.DialCommand != "" {
-		c, err := dialProxyCommand(ctx, hint.DialCommand, addr)
-		if err != nil {
-			return nil, RouteInfo{}, err
-		}
-		info.Kind, info.ObservedAt = proto.RouteDirect, time.Now()
-		return c, info, nil
-	}
 
 	if sshcore.IsHostSSHRoute(hint.PeerRoute) {
 		if peerID == "" {
@@ -111,7 +105,24 @@ func (d *NetDialer) DialHop(ctx context.Context, addr string, hint sshcore.Trans
 		return c, meshHopRoute(c, peerID, proto.PeerServiceSubnet), nil
 	}
 
-	c, bound, err := d.cfg.TCP(ctx, "tcp", addr, bypass.DialOptions{Bypass: hint.BypassTUN, SSHTransport: true})
+	decision := d.resolveDirectSSHDecision(addr, hint)
+	if hint.DialCommand != "" {
+		if decision.Mode == bypass.EgressBypassStrict {
+			return nil, RouteInfo{}, bypass.RouteUnavailable(bypass.EgressDirectSSH, "ProxyCommand cannot satisfy strict TUN bypass", nil)
+		}
+		c, err := dialProxyCommand(ctx, hint.DialCommand, addr)
+		if err != nil {
+			return nil, RouteInfo{}, err
+		}
+		info.Kind, info.ObservedAt = proto.RouteDirect, time.Now()
+		return c, info, nil
+	}
+	c, bound, err := d.cfg.TCP(ctx, "tcp", addr, bypass.DialOptions{
+		Bypass:       decision.Mode != bypass.EgressDirectOS,
+		SSHTransport: true,
+		Purpose:      bypass.EgressDirectSSH,
+		Decision:     decision,
+	})
 	if err != nil {
 		return nil, RouteInfo{}, err
 	}
@@ -135,7 +146,7 @@ func (d *NetDialer) Dial(ctx context.Context, p RoutePlan) (net.Conn, RouteInfo,
 			errs = append(errs, fmt.Errorf("%s/%s: %w", step.Kind, step.Engine, ErrNotDialable))
 			continue
 		}
-		c, info, err := d.dialPlanStep(ctx, p.Target, step)
+		c, info, err := d.dialPlanStep(ctx, p, step)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", step.Kind, err))
 			continue
@@ -156,16 +167,57 @@ func (d *NetDialer) DialOpenSSH(ctx context.Context, p RoutePlan) (net.Conn, Rou
 	if step.Engine != proto.EngineOpenSSH || step.Kind == proto.RouteLocal {
 		return nil, RouteInfo{}, ErrNotDialable
 	}
-	return d.dialPlanStep(ctx, p.Target, step)
+	return d.dialPlanStep(ctx, p, step)
 }
 
-func (d *NetDialer) dialPlanStep(ctx context.Context, target ConnectionTarget, step RouteStep) (net.Conn, RouteInfo, error) {
-	req := BuildReconnectRequest(RoutePlan{Target: target}, step)
-	c, info, err := d.DialHop(ctx, firstHopAddr(target), sshcore.TransportHint{
-		BypassTUN:   step.BypassTUN,
-		PeerNodeID:  req.PeerNodeID,
-		PeerRoute:   req.PeerRoute,
-		DialCommand: req.DialCommand,
+func (d *NetDialer) resolveDirectSSHDecision(addr string, hint sshcore.TransportHint) bypass.DialEgressDecision {
+	hostKey := strings.TrimSpace(hint.CanonicalHostKey)
+	if hostKey == "" {
+		if h, portStr, err := net.SplitHostPort(strings.TrimSpace(addr)); err == nil {
+			p, _ := strconv.Atoi(portStr)
+			hostKey = bypass.CanonicalDirectSSHHostKey("", h, p)
+		}
+	}
+	// Primary path: honor the single immutable decision stamped by Planner/RequestBuilder.
+	if hint.EgressMode.Valid() {
+		return bypass.DialEgressDecision{
+			Mode:                   hint.EgressMode,
+			AllowPublicDNSFallback: hint.AllowPublicDNSFallback,
+			AllowCoordinatorSTUN:   true,
+			CanonicalHostKey:       hostKey,
+		}
+	}
+	// Fallback for direct DialHop callers without a planned EgressMode: consult the single EgressPolicy.
+	if d.cfg.EgressPolicy != nil {
+		dec := d.cfg.EgressPolicy.ResolveDialPolicy(bypass.EgressDirectSSH, hostKey)
+		if hint.AllowPublicDNSFallback {
+			dec.AllowPublicDNSFallback = true
+		}
+		dec.CanonicalHostKey = hostKey
+		return dec
+	}
+	mode := bypass.EgressDirectOS
+	if hint.BypassTUN {
+		mode = bypass.EgressBypassBestEffort
+	}
+	return bypass.DialEgressDecision{
+		Mode:                   mode,
+		AllowPublicDNSFallback: hint.AllowPublicDNSFallback,
+		AllowCoordinatorSTUN:   true,
+		CanonicalHostKey:       hostKey,
+	}
+}
+
+func (d *NetDialer) dialPlanStep(ctx context.Context, plan RoutePlan, step RouteStep) (net.Conn, RouteInfo, error) {
+	req := BuildReconnectRequest(plan, step)
+	c, info, err := d.DialHop(ctx, firstHopAddr(plan.Target), sshcore.TransportHint{
+		BypassTUN:              req.BypassTUN,
+		EgressMode:             req.EgressMode,
+		AllowPublicDNSFallback: req.AllowPublicDNSFallback,
+		CanonicalHostKey:       req.CanonicalHostKey,
+		PeerNodeID:             req.PeerNodeID,
+		PeerRoute:              req.PeerRoute,
+		DialCommand:            req.DialCommand,
 	})
 	if err != nil {
 		return nil, RouteInfo{}, err

@@ -166,6 +166,7 @@ final class WorkbenchAppState {
     @ObservationIgnored var ecosystemStore: EcosystemWorkbenchStore?
     @ObservationIgnored var botStore: WorkbenchBotStore?
     @ObservationIgnored var quotaCoordinator: WorkbenchQuotaCoordinator?
+    @ObservationIgnored var copilotCoordinator: MacCopilotCoordinator?
     @ObservationIgnored var defaultHooksInstalled = false
     /// Optional plug-in point to spawn a local `This Mac` PTY session.
     @ObservationIgnored var onSpawnLocalPTYSession: ((WorkbenchLaunchRequest) -> TerminalTabID?)?
@@ -223,6 +224,8 @@ final class WorkbenchState {
     var terminalCmdKBarVisible = false
     var pinTerminalAIBar = false
     var botComposerFocusRevision = 0
+    var copilotBarVisible = false
+    var copilotBarFocusRevision = 0
     var botRenameTargetID: UUID?
     var auditSheetPresented = false
     var autopilotVisible = false

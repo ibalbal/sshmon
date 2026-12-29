@@ -10,7 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"sshmon/mesh/conn/bypass"
 	"sshmon/mesh/conn/sockopt"
+	"sshmon/mesh/proto"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -72,10 +74,13 @@ func (b *bannerSniffConn) ServerVersion() string {
 // It is decided by mesh/conn (Planner) and carried here only so the injected
 // Transport can open the right stream.
 type TransportHint struct {
-	BypassTUN   bool
-	PeerNodeID  string
-	PeerRoute   string // "" / SUBNET_TCP | HOST_SSH
-	DialCommand string // supplied by the local planner, interpreted by Transport
+	BypassTUN              bool
+	EgressMode             proto.EgressMode
+	AllowPublicDNSFallback bool
+	CanonicalHostKey       string
+	PeerNodeID             string
+	PeerRoute              string // "" / SUBNET_TCP | HOST_SSH
+	DialCommand            string // supplied by the local planner, interpreted by Transport
 }
 
 // TransportFunc opens the byte stream for one SSH hop (plain TCP, TCP bound to
@@ -84,19 +89,25 @@ type TransportFunc func(ctx context.Context, addr string, hint TransportHint) (n
 
 func hintFor(req ConnectionRequest) TransportHint {
 	return TransportHint{
-		BypassTUN:   req.BypassTUN,
-		PeerNodeID:  strings.TrimSpace(req.PeerNodeID),
-		PeerRoute:   req.PeerRoute,
-		DialCommand: req.DialCommand,
+		BypassTUN:              req.BypassTUN,
+		EgressMode:             req.EgressMode,
+		AllowPublicDNSFallback: req.AllowPublicDNSFallback,
+		CanonicalHostKey:       strings.TrimSpace(req.CanonicalHostKey),
+		PeerNodeID:             strings.TrimSpace(req.PeerNodeID),
+		PeerRoute:              req.PeerRoute,
+		DialCommand:            req.DialCommand,
 	}
 }
 
 // dialTransport opens the first-hop stream. Without an injected Transport only
-// plain TCP is possible; Mesh routes fail closed rather than leaking onto the
-// local network.
+// plain TCP is possible; Mesh routes and strict TUN bypass fail closed rather
+// than leaking onto the local OS/TUN network.
 func dialTransport(ctx context.Context, addr string, timeout time.Duration, hint TransportHint, opts DialOptions) (net.Conn, error) {
 	if opts.Transport != nil {
 		return opts.Transport(ctx, addr, hint)
+	}
+	if hint.EgressMode == proto.EgressBypassStrict {
+		return nil, bypass.RouteUnavailable(bypass.EgressDirectSSH, "strict TUN bypass requires configured transport", nil)
 	}
 	if hint.PeerNodeID != "" || IsHostSSHRoute(hint.PeerRoute) || hint.DialCommand != "" {
 		return nil, errors.New("route requires a configured transport (mesh/conn.NetDialer)")

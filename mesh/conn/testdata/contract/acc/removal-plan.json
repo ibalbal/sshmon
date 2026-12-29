@@ -1,0 +1,15 @@
+{
+  "planVersion": "sha256:411adc37c859ee6ec0749b590921e9932492b6ef2ee88fde5db6d2046397be2c",
+  "nodeId": "nd-8f91a2b3c4d5e6f708192a3b4c5d6e7f",
+  "publicKeyFingerprint": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+  "invalidatedShares": [
+    "sh-550e8400-e29b-41d4-a716-446655440077"
+  ],
+  "activeRecipientCount": 1,
+  "activeAccessCount": 1,
+  "affectedActiveSessions": [
+    "mpty-ep7-4b1c001122334455"
+  ],
+  "retainedLocalWorkNote": "本机终端与直连 SSH 将保留在 Mac 本机",
+  "unknownRealtimeFlag": false
+}

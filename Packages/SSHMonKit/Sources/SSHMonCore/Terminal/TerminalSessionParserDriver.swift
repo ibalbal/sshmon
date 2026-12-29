@@ -18,6 +18,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     }
 
     let sessionID: UUID
+    let coreInstanceID: UUID
     let parserQueue: DispatchQueue
     let stateGuard: TerminalStateGuard
     let platformCallbacks: TerminalSessionPlatformCallbacks
@@ -32,6 +33,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     private let beforePublishRestoreHookLock = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
     #if DEBUG
     private let beforeTransportStartHookLock = OSAllocatedUnfairLock<(@Sendable () async -> Void)?>(initialState: nil)
+    let afterCompletedBlockReadHookLock = OSAllocatedUnfairLock<(@Sendable () async -> Void)?>(initialState: nil)
     #endif
 
     // Strictly confined to `parserQueue`.
@@ -47,6 +49,8 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     var inputNoticeGen: UInt64 = 0
     var restoreGapGen: UInt64 = 0
     var shellReplacedNoticeGen: UInt64 = 0
+    var ptyEditMutationGeneration: UInt64 = 0
+    var activeRunningCommandEditGen: UInt64?
 
     let syntheticTrace = TerminalSyntheticTrace()
     var parsedOffset: UInt64 = 0
@@ -77,11 +81,12 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
 
     init(
         id: UUID,
+        coreInstanceID: UUID = UUID(),
         stateGuard: TerminalStateGuard,
         transport: any TerminalPTYTransport,
         plugins: [any TerminalSessionPlugin],
         initialSize: TerminalSize,
-        initialOSC52Policy: TerminalOSC52Policy = .allow,
+        initialOSC52Policy: TerminalOSC52Policy = .confirmToast,
         platformCallbacks: TerminalSessionPlatformCallbacks,
         scheduler: any TerminalSessionScheduling,
         framePublishInterval: Duration,
@@ -98,6 +103,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         let queue = DispatchQueue(label: "com.airtty.terminal.parser.\(id.uuidString)", qos: .userInitiated)
         queue.setSpecific(key: queueKey, value: ())
         self.sessionID = id
+        self.coreInstanceID = coreInstanceID
         self.parserQueue = queue
         self.stateGuard = stateGuard
         self.platformCallbacks = platformCallbacks

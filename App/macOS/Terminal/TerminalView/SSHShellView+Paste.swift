@@ -338,10 +338,10 @@ extension SSHShellView {
     }
 
     func handleOSC52ClipboardCopy(_ request: TerminalClipboardRequest) {
-        handleOSC52ClipboardCopy(content: request.data)
+        handleOSC52ClipboardCopy(content: request.data, forceConfirmation: request.requiresConfirmation)
     }
 
-    func handleOSC52ClipboardCopy(content: Data) {
+    func handleOSC52ClipboardCopy(content: Data, forceConfirmation: Bool = false) {
         guard osc52Policy != .block,
               !content.isEmpty,
               content.count <= Self.maxOSC52ClipboardBytes,
@@ -350,14 +350,18 @@ extension SSHShellView {
             return
         }
         switch osc52Policy {
-        case .allow:
-            clipboard.clearContents()
-            clipboard.setString(text, forType: .string)
-            clipboardCopiedFeedback?()
-        case .confirmToast:
-            osc52ConfirmRequested?(text, content.count)
         case .block:
             return
+        case .confirmToast:
+            osc52ConfirmRequested?(text, content.count)
+        case .allow:
+            if forceConfirmation {
+                osc52ConfirmRequested?(text, content.count)
+            } else {
+                clipboard.clearContents()
+                clipboard.setString(text, forType: .string)
+                clipboardCopiedFeedback?()
+            }
         }
     }
 

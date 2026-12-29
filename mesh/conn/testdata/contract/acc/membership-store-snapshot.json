@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "localHostId": "lh-550e8400-e29b-41d4-a716-446655440000",
+  "desiredOnline": {
+    "principal": {
+      "serverFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "userId": "usr-01j9k8m7n6p5q4r3s2t1v0w9x8"
+    },
+    "serverUrl": "https://mesh.example.com",
+    "revision": 7
+  },
+  "identities": [
+    {
+      "principal": {
+        "serverFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "userId": "usr-01j9k8m7n6p5q4r3s2t1v0w9x8"
+      },
+      "serverUrl": "https://mesh.example.com",
+      "nodeId": "nd-8f91a2b3c4d5e6f708192a3b4c5d6e7f",
+      "keyRef": "key-nd-8f91a2b3c4d5e6f708192a3b4c5d6e7f",
+      "publicKeyFingerprint": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "deviceName": "MacBook Pro",
+      "deviceGen": 1,
+      "state": "registered",
+      "credRef": "cred-a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+      "credRevision": 4,
+      "refreshFamilyId": "rf-11111111-2222-4333-8444-555555555555",
+      "createdAt": "2026-12-26T10:00:00Z"
+    }
+  ],
+  "pendingOps": [
+    {
+      "operationId": "op-99999999-aaaa-4bbb-8ccc-dddddddddddd",
+      "kind": "revokeRefresh",
+      "principal": {
+        "serverFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "userId": "usr-01j9k8m7n6p5q4r3s2t1v0w9x8"
+      },
+      "nodeId": "nd-8f91a2b3c4d5e6f708192a3b4c5d6e7f",
+      "refreshFamilyId": "rf-00000000-1111-4222-8333-444444444444",
+      "credRef": "cred-00000000-1111-4222-8333-444444444444",
+      "createdAt": "2026-12-26T09:50:00Z"
+    }
+  ],
+  "obsoleteCredRefs": [
+    "cred-00000000-1111-4222-8333-444444444444"
+  ]
+}

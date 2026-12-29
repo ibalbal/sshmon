@@ -312,10 +312,10 @@ func TestPlannerMonitorOffload(t *testing.T) {
 	if err != nil || plan.Candidates[0].PeerService != proto.PeerServicePeer || plan.Candidates[0].Engine != proto.EngineNetd || plan.Candidates[0].BypassTUN || !strings.Contains(plan.Reason, "offload") {
 		t.Fatalf("expected monitor offload, got plan=%+v err=%v", plan, err)
 	}
-	// PTY stays on hostSSH/sshcore with bypass preserved.
+	// PTY stays on hostSSH/sshcore; DirectSSH BypassTUN must NOT bleed into Mesh hostSSH.
 	plan, err = p.PlanFor(context.Background(), base, StreamKindPTY)
-	if err != nil || plan.Candidates[0].PeerService != proto.PeerServiceHostSSH || plan.Candidates[0].Engine != proto.EngineSSHCore || !plan.Candidates[0].BypassTUN {
-		t.Fatalf("PTY should not offload: plan=%+v err=%v", plan, err)
+	if err != nil || plan.Candidates[0].PeerService != proto.PeerServiceHostSSH || plan.Candidates[0].Engine != proto.EngineSSHCore || plan.Candidates[0].BypassTUN {
+		t.Fatalf("PTY should not offload or inherit DirectSSH bypass: plan=%+v err=%v", plan, err)
 	}
 	// SupportsPeerMetrics=false stays on hostSSH/sshcore.
 	plan, err = newP(PeerRouteState{Online: true, Direct: true}, SSHConfigResult{}).PlanFor(context.Background(), base, StreamKindMonitor)

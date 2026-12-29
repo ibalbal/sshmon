@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"sshmon/mesh/conn/bypass"
 	"sshmon/mesh/proto"
 )
 
@@ -29,6 +30,7 @@ type PlannerConfig struct {
 	Caps         PlatformCaps
 	SSHConfig    SSHConfigResolver
 	Preferences  func() Preferences
+	EgressPolicy bypass.EgressPolicy // optional single EgressPolicy; derived from Caps+Preferences when nil
 	SelfNodeID   func() string
 	PeerLookup   func(peerNodeID string) (PeerRouteState, bool)
 	ManagedHosts func(hostOrAlias string) bool                            // returns true if ProxyJump hop is a managed host
@@ -93,22 +95,52 @@ func (p *RoutePlanner) planFor(ctx context.Context, t ConnectionTarget, kind Str
 	if err != nil {
 		return RoutePlan{}, err
 	}
-	if resolved.DialCommand != "" && len(resolved.JumpChain) == 0 {
-		plan, err := validatedPlan(resolved, []RouteStep{{Kind: proto.RouteDirect, Engine: selection.Engine}},
-			formatPlanReason("ProxyCommand", "", selection.Reasons))
-		plan.EngineReasons = selection.Reasons
-		return plan, err
-	}
 
 	var prefs Preferences
 	if p.cfg.Preferences != nil {
 		prefs = p.cfg.Preferences()
 	}
-	bypass := resolved.DialCommand == "" && ResolveBypassTUN(p.cfg.Caps, prefs, resolved.ServerID, resolved.BypassOverride)
 
-	plan, err := p.planNetworkRoutes(ctx, resolved, kind, selection.Engine, bypass, selection.Reasons, len(fido2.unresolved) != 0)
+	// Determine the actual transport purpose BEFORE choosing ProxyCommand vs TCP vs Mesh
+	// so ProxyCommand never bypasses strict egress and Mesh targets never inherit DirectSSH
+	// bypass overrides (HARD-P0-5 / ACC-00-interface.md §4.3).
+	isMesh := resolved.PeerNodeID != ""
+	var decision bypass.DialEgressDecision
+	var bypassOn bool
+	if isMesh {
+		decision = p.resolveMeshEgress(prefs)
+		if decision.Mode == bypass.EgressBypassStrict && !p.cfg.Caps.BypassTUN {
+			return RoutePlan{}, bypass.RouteUnavailable(bypass.EgressMeshPeer, "strict Mesh TUN bypass is unsupported on this platform", nil)
+		}
+		// Mesh socket bypass is owned by MagicSock via EgressMeshPeer, never by DirectSSH
+		// RouteStep.BypassTUN.
+		bypassOn = false
+	} else {
+		decision = p.resolveDirectSSHEgress(prefs, resolved)
+		if decision.Mode == bypass.EgressBypassStrict {
+			if resolved.DialCommand != "" {
+				return RoutePlan{}, bypass.RouteUnavailable(bypass.EgressDirectSSH, "ProxyCommand cannot satisfy strict TUN bypass", nil)
+			}
+			if !p.cfg.Caps.BypassTUN {
+				return RoutePlan{}, bypass.RouteUnavailable(bypass.EgressDirectSSH, "strict TUN bypass is unsupported on this platform", nil)
+			}
+		}
+		if resolved.DialCommand != "" && len(resolved.JumpChain) == 0 {
+			plan, err := validatedPlan(resolved, []RouteStep{{Kind: proto.RouteDirect, Engine: selection.Engine}},
+				formatPlanReason("ProxyCommand", "", selection.Reasons))
+			plan.EngineReasons = selection.Reasons
+			decCopy := decision
+			plan.egress = &decCopy
+			return plan, err
+		}
+		bypassOn = resolved.DialCommand == "" && decision.Mode != bypass.EgressDirectOS
+	}
+
+	plan, err := p.planNetworkRoutes(ctx, resolved, kind, selection.Engine, bypassOn, selection.Reasons, len(fido2.unresolved) != 0)
 	plan.jumpAliases = jumpAliases
 	plan.EngineReasons = selection.Reasons
+	decCopy := decision
+	plan.egress = &decCopy
 	return plan, err
 }
 
@@ -244,33 +276,60 @@ func validatedPlan(resolved ConnectionTarget, candidates []RouteStep, reason str
 	return RoutePlan{Target: resolved, Candidates: candidates, Reason: reason}, nil
 }
 
-// ResolveBypassTUN computes the effective TUN bypass flag using the frozen
+// EgressPolicySnapshot converts PlatformCaps and Preferences into a bypass.PolicySnapshot.
+func EgressPolicySnapshot(caps PlatformCaps, prefs Preferences) bypass.PolicySnapshot {
+	return bypass.PolicySnapshot{
+		BypassTUNSupported:     caps.BypassTUN,
+		DirectSSHBypass:        prefs.BypassTUN,
+		DirectSSHPerHost:       prefs.PerHost,
+		MeshBypass:             prefs.MeshBypassTUN,
+		StrictEgress:           prefs.StrictEgress,
+		AllowPublicDNSFallback: prefs.AllowPublicDNSFallback,
+	}
+}
+
+func (p *RoutePlanner) resolveMeshEgress(prefs Preferences) bypass.DialEgressDecision {
+	policy := p.cfg.EgressPolicy
+	if policy == nil {
+		policy = bypass.NewPolicyResolver(func() bypass.PolicySnapshot {
+			return EgressPolicySnapshot(p.cfg.Caps, prefs)
+		})
+	}
+	return policy.ResolveDialPolicy(bypass.EgressMeshPeer, "")
+}
+
+func (p *RoutePlanner) resolveDirectSSHEgress(prefs Preferences, target ConnectionTarget) bypass.DialEgressDecision {
+	hostKey := bypass.CanonicalDirectSSHHostKey(target.ServerID, target.Host, target.Port)
+	policy := p.cfg.EgressPolicy
+	if policy == nil {
+		policy = bypass.NewPolicyResolver(func() bypass.PolicySnapshot {
+			return EgressPolicySnapshot(p.cfg.Caps, prefs)
+		})
+	}
+	decision := policy.ResolveDialPolicy(bypass.EgressDirectSSH, hostKey)
+	strictEgress := prefs.StrictEgress
+	if sr, ok := policy.(interface{ StrictEgressEnabled() bool }); ok {
+		strictEgress = sr.StrictEgressEnabled()
+	}
+	return bypass.ApplyDirectSSHOverride(decision, p.cfg.Caps.BypassTUN, strictEgress, target.BypassOverride)
+}
+
+// ResolveDirectSSHEgress resolves the full DialEgressDecision for one direct-SSH target.
+func ResolveDirectSSHEgress(caps PlatformCaps, prefs Preferences, serverID, host string, port int, override BypassOverride) bypass.DialEgressDecision {
+	hostKey := bypass.CanonicalDirectSSHHostKey(serverID, host, port)
+	policy := bypass.NewPolicyResolver(func() bypass.PolicySnapshot {
+		return EgressPolicySnapshot(caps, prefs)
+	})
+	decision := policy.ResolveDialPolicy(bypass.EgressDirectSSH, hostKey)
+	return bypass.ApplyDirectSSHOverride(decision, caps.BypassTUN, prefs.StrictEgress, override)
+}
+
+// ResolveBypassTUN computes the effective direct-SSH TUN bypass flag using the frozen
 // precedence: PlatformCaps.BypassTUN -> ConnectionTarget.BypassOverride ->
 // Preferences.PerHost[serverID] -> Preferences.BypassTUN.
 func ResolveBypassTUN(caps PlatformCaps, prefs Preferences, serverID string, override BypassOverride) bool {
-	if !caps.BypassTUN {
-		return false
-	}
-	if v, ok := explicitBypass(override); ok {
-		return v
-	}
-	if id := strings.TrimSpace(serverID); id != "" && prefs.PerHost != nil {
-		if v, ok := explicitBypass(prefs.PerHost[id]); ok {
-			return v
-		}
-	}
-	return prefs.BypassTUN
-}
-
-func explicitBypass(b BypassOverride) (val, ok bool) {
-	switch b.Effective() {
-	case proto.BypassOn:
-		return true, true
-	case proto.BypassOff:
-		return false, true
-	default:
-		return false, false
-	}
+	decision := ResolveDirectSSHEgress(caps, prefs, serverID, "", 0, override)
+	return decision.Mode != bypass.EgressDirectOS
 }
 
 // IsPrivateOrLANIP reports whether ip is a private (RFC 1918 / RFC 4193 ULA),

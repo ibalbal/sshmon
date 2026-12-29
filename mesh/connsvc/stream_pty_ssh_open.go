@@ -158,7 +158,10 @@ func (h *sshCorePTY) promptOwner() (*session, <-chan struct{}) {
 // to prompt. An unattached PTY has no provider participant.
 func (h *sshCorePTY) recoveryBusiness(entry *session) *sshBusiness {
 	b := h.business
-	recovery := &sshBusiness{owner: b.owner, pool: b.pool, req: b.req, identity: b.identity, original: b.original}
+	recovery := &sshBusiness{
+		owner: b.owner, pool: b.pool, req: b.req, identity: b.identity, original: b.original,
+		egressHostKey: b.egressHostKey, egressIsMesh: b.egressIsMesh, egressOverride: b.egressOverride,
+	}
 	key := entry.provider
 	if key.Instance != "" && h.service.reuseDomain(key.Instance) == b.identity.ReuseDomain && key.Epoch == b.provider.Epoch && key.Account == b.provider.Account && key.Generation == b.provider.Generation {
 		recovery.provider, recovery.requestID = key, entry.requestID

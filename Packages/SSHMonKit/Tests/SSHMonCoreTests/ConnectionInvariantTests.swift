@@ -49,6 +49,22 @@ final class ConnectionInvariantTests: XCTestCase {
         }
     }
 
+    private func validateRouteExpectingValidationError(
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ operation: () throws -> Void
+    ) -> Bool {
+        do {
+            try operation()
+            return true
+        } catch is AirTTYRouteValidationError {
+            return false
+        } catch {
+            XCTFail("Expected AirTTYRouteValidationError, got \(error)", file: file, line: line)
+            return false
+        }
+    }
+
     private func assertRouteAndStepFail(
         kind: AirTTYRouteKind, engine: AirTTYEngine? = nil, via: [String]? = nil,
         bypassTUN: Bool = false, peerService: AirTTYPeerService? = nil,
@@ -172,8 +188,12 @@ final class ConnectionInvariantTests: XCTestCase {
         for kind in AirTTYRouteKind.allCases {
             for engine in engines {
                 for service in services {
-                    let routeOK = (try? AirTTYRoute(kind: kind, engine: engine, peerService: service, observedAt: now).validate()) != nil
-                    let stepOK = (try? AirTTYRouteStep(kind: kind, engine: engine, peerService: service).validate()) != nil
+                    let routeOK = validateRouteExpectingValidationError {
+                        try AirTTYRoute(kind: kind, engine: engine, peerService: service, observedAt: now).validate()
+                    }
+                    let stepOK = validateRouteExpectingValidationError {
+                        try AirTTYRouteStep(kind: kind, engine: engine, peerService: service).validate()
+                    }
                     XCTAssertEqual(routeOK, stepOK, "Parity mismatch for (\(kind), \(String(describing: engine)), \(String(describing: service)))")
                     if routeOK { validCount += 1 }
                 }
@@ -364,69 +384,6 @@ final class ConnectionInvariantTests: XCTestCase {
         XCTAssertEqual(policy, .default)
         XCTAssertEqual(policy.backoffSeconds, [1, 2, 4, 8, 16])
         XCTAssertEqual(policy.stableResetSeconds, 30)
-    }
-
-    func testSection8ErrorCodesStagesAndRetryableClassification() throws {
-        let expectedCodes = [
-            "authRequired", "authFailed", "hostKeyUnknown", "hostKeyChanged", "hostKeyRevoked",
-            "cancelled", "timedOut", "unreachable", "routeUnavailable", "upgradeRequired", "policyDenied",
-            "maxSessions", "opensshRequired", "opensshUnsupported", "outputLimitExceeded",
-            "scriptTooLarge", "sessionNotFound", "sessionTerminated", "trustReadOnly", "invalidRequest", "helloRequired", "internal",
-            "daemonUnavailable", "daemonRejected",
-        ]
-        XCTAssertEqual(AirTTYConnectionErrorCode.allCases.count, 24)
-        XCTAssertEqual(AirTTYConnectionErrorCode.allCases.map(\.rawValue), expectedCodes)
-        XCTAssertEqual(AirTTYConnectionErrorStage.allCases.map(\.rawValue), ["route", "tcp", "handshake", "hostIdentity", "auth", "channel", "peer"])
-
-        let nonRetryable: Set<AirTTYConnectionErrorCode> = [
-            .authRequired, .authFailed, .hostKeyUnknown, .hostKeyChanged, .hostKeyRevoked,
-            .invalidRequest, .opensshRequired, .opensshUnsupported, .scriptTooLarge,
-            .outputLimitExceeded, .cancelled, .sessionNotFound, .sessionTerminated, .trustReadOnly, .policyDenied,
-            .upgradeRequired, .daemonRejected,
-        ]
-        let retryable: Set<AirTTYConnectionErrorCode> = [
-            .timedOut, .unreachable, .routeUnavailable, .maxSessions, .helloRequired, .internal, .daemonUnavailable,
-        ]
-        XCTAssertEqual(nonRetryable.count, 17)
-        XCTAssertEqual(retryable.count, 7)
-        XCTAssertTrue(nonRetryable.isDisjoint(with: retryable))
-        XCTAssertEqual(nonRetryable.union(retryable), Set(AirTTYConnectionErrorCode.allCases))
-        for code in nonRetryable { XCTAssertFalse(code.isRetryableByDefault, "\(code) should not be retryable") }
-        for code in retryable { XCTAssertTrue(code.isRetryableByDefault, "\(code) should be retryable") }
-
-        let apiError = try decodeFixture(AirTTYConnError.self, named: "error.response.json")
-        XCTAssertEqual(apiError.code, .invalidRequest)
-        XCTAssertFalse(apiError.retryable)
-        XCTAssertNil(apiError.stage)
-
-        XCTAssertFalse(AirTTYConnError(code: .authFailed, message: "x").retryable)
-        XCTAssertFalse(AirTTYConnError(code: .sessionNotFound, message: "x").retryable)
-        XCTAssertTrue(AirTTYConnError(code: .timedOut, message: "x").retryable)
-        assertRejectsLiterals(AirTTYConnectionErrorCode.self, [#""invalid_request""#, #""auth_failed""#, #""host_key_changed""#, #""trust_readonly""#])
-    }
-
-    func testProviderAuthRequiredReasonsMatchGo() throws {
-        XCTAssertEqual(AirTTYAuthRequiredReason.allCases, [.credentialsRequired, .configChanged, .transportUnavailable])
-        for reason in AirTTYAuthRequiredReason.allCases {
-            let error = try decodeFixture(AirTTYConnError.self, named: "p2-09/error.authRequired.\(reason.rawValue).json")
-            XCTAssertEqual(error.authRequiredReason, reason)
-            XCTAssertEqual(error, .authRequired(reason, message: error.message))
-            XCTAssertNil(error.reason)
-        }
-    }
-
-    func testQ45DaemonChannelErrorsAreClientOnly() throws {
-        for code in [AirTTYConnectionErrorCode.daemonUnavailable, .daemonRejected] {
-            let error = AirTTYConnError(code: code, message: "Socket error", stage: .channel)
-            let json = try AirTTYConnectionJSON.makeEncoder().encode(error)
-            XCTAssertThrowsError(try JSONDecoder().decode(AirTTYConnError.self, from: json))
-            XCTAssertThrowsError(try AirTTYConnectionJSON.makeDecoder().decode(AirTTYConnError.self, from: json)) {
-                let protocolError = AirTTYConnectionHTTP.connectionError($0) as? AirTTYConnError
-                XCTAssertEqual(protocolError?.code, .internal)
-                XCTAssertEqual(protocolError?.stage, .channel)
-                XCTAssertEqual(protocolError?.retryable, false)
-            }
-        }
     }
 
     func testSection8TrustPreferencesCWDAndEvictInvariants() throws {

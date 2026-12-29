@@ -25,7 +25,7 @@ func TestRuntimeKeepsConnectionServiceAcrossMeshLoginAndLogout(t *testing.T) {
 	client := runtimeHTTPClient(t, rt)
 	var prefs conn.Preferences
 	runtimeJSON(t, client, http.MethodGet, "preferences", nil, http.StatusOK, &prefs)
-	if prefs.BypassTUN != (runtime.GOOS == "darwin") || len(prefs.PerHost) != 0 || rt.engine.currentDaemon() != nil {
+	if prefs.BypassTUN || prefs.BypassTUNSupported != (runtime.GOOS == "darwin") || len(prefs.PerHost) != 0 || rt.engine.currentDaemon() != nil {
 		t.Fatalf("initial preferences = %+v, daemon = %p", prefs, rt.engine.currentDaemon())
 	}
 	wantPrefs := conn.Preferences{PerHost: map[string]proto.BypassOverride{target.ServerID: proto.BypassOff}}

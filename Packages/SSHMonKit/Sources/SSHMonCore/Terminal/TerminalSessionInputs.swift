@@ -124,10 +124,21 @@ extension TerminalSessionParserDriver {
         guard let id = writer.writes.reserve(input, source: source) else { return }
         parserQueue.async { [weak self] in
             guard let self else { return }
-            switch self.writer.writes.commit(id, encode: self.encodeInput) {
+            var encodedBytes: Data?
+            switch self.writer.writes.commit(id, encode: { pending in
+                let encoded = self.encodeInput(pending)
+                encodedBytes = encoded?.0
+                return encoded
+            }) {
             case .notAccepted:
                 return
             case .accepted(let kind):
+                if case .focus = input {
+                    // Terminal focus in/out reports never mutate the shell edit buffer.
+                } else if let bytes = encodedBytes, !bytes.isEmpty,
+                          bytes != Data([0x0D]), bytes != Data([0x0A]) {
+                    self.ptyEditMutationGeneration &+= 1
+                }
                 if let kind {
                     self.dispatchUserInputAndSchedule(kind)
                 }

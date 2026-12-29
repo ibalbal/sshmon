@@ -3,15 +3,14 @@ package netd
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"sshmon/mesh/conn/bypass"
-
 	"sshmon/mesh/proto"
 )
 
@@ -151,7 +150,8 @@ type udpRelayRegionEndpoint struct {
 	udpAddr         *net.UDPAddr
 	token           [udpRelayTokenSize]byte
 	hasToken        bool
-	sticky          bool // retained live endpoint across round-robin / dual-stack DNS IP flips until new IP answers PONG
+	sticky          bool
+	egressGen       uint64
 	lastProbeSentNs int64
 	rttNs           int64
 
@@ -170,37 +170,6 @@ type relayRegionConfigReq struct {
 	defaultPort     int
 	defaultTokenB64 string
 	regions         []proto.RelayRegion
-}
-
-func (m *MagicSock) resolveDualStackUDPRelayAddr(host string, port int) (*net.UDPAddr, error) {
-	return m.resolveDualStackUDPRelayAddrCtx(context.Background(), host, port)
-}
-
-func (m *MagicSock) resolveDualStackUDPRelayAddrCtx(ctx context.Context, host string, port int) (*net.UDPAddr, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	hostPort := net.JoinHostPort(host, strconv.Itoa(port))
-	useBypass := m.bypassTUN.Load()
-	allowV6 := m.udp6Conn != nil || m.udpConnDualStack
-	if allowV6 {
-		rCtx, rCancel := context.WithTimeout(ctx, 2*time.Second)
-		ua, err := bypass.ResolveUDPAddr(rCtx, "udp", hostPort, useBypass)
-		rCancel()
-		if err == nil && ua != nil {
-			return canonicalizeUDPAddr(ua), nil
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-	}
-	rCtx, rCancel := context.WithTimeout(ctx, 2*time.Second)
-	ua, err := bypass.ResolveUDPAddr(rCtx, "udp4", hostPort, useBypass)
-	rCancel()
-	if err != nil || ua == nil {
-		return nil, err
-	}
-	return canonicalizeUDPAddr(ua), nil
 }
 
 // SetPeerHomeRelay records a peer's advertised HomeRelayID for peer-assisted SMUR relay routing.
@@ -260,13 +229,15 @@ func (m *MagicSock) ConfigureRelayRegionsAsync(serverURL string, defaultPort int
 	default:
 	}
 	m.regionCfgSeq++
-	m.regionCfgPending = &relayRegionConfigReq{
+	req := &relayRegionConfigReq{
 		seq:             m.regionCfgSeq,
 		serverURL:       serverURL,
 		defaultPort:     defaultPort,
 		defaultTokenB64: defaultTokenB64,
 		regions:         cloned,
 	}
+	m.regionCfgPending = req
+	m.lastRegionCfg = req
 	if m.regionCfgCancel != nil {
 		m.regionCfgCancel()
 	}
@@ -313,6 +284,10 @@ func (m *MagicSock) ConfigureRelayRegions(serverURL string, defaultPort int, def
 	m.regionCfgSeq++
 	seq := m.regionCfgSeq
 	m.regionCfgPending = nil
+	m.lastRegionCfg = &relayRegionConfigReq{
+		seq: seq, serverURL: serverURL, defaultPort: defaultPort,
+		defaultTokenB64: defaultTokenB64, regions: append([]proto.RelayRegion(nil), regions...),
+	}
 	if m.regionCfgCancel != nil {
 		m.regionCfgCancel()
 	}
@@ -328,9 +303,11 @@ func (m *MagicSock) configureRelayRegionsWithContext(ctx context.Context, seq ui
 		defaultHost = u.Hostname()
 	}
 
+	egressGen := m.currentUDPEgressSnapshot().gen
 	var built []*udpRelayRegionEndpoint
 	seenAddr := make(map[string]bool)
 	candidates := 0
+	var strictPolicyErr error
 	appendRegion := func(id, name, host string, port int, wsURL, tokStr string) {
 		if ctx.Err() != nil {
 			return
@@ -345,6 +322,9 @@ func (m *MagicSock) configureRelayRegionsWithContext(ctx context.Context, seq ui
 		candidates++
 		ua, err := m.resolveDualStackUDPRelayAddrCtx(ctx, host, port)
 		if err != nil || ua == nil {
+			if strictPolicyErr == nil && errors.Is(err, bypass.ErrRouteUnavailable) {
+				strictPolicyErr = err
+			}
 			return
 		}
 		key := id + "|" + ua.String()
@@ -353,12 +333,13 @@ func (m *MagicSock) configureRelayRegionsWithContext(ctx context.Context, seq ui
 		}
 		seenAddr[key] = true
 		ep := &udpRelayRegionEndpoint{
-			id:       id,
-			name:     name,
-			wsURL:    strings.TrimSpace(wsURL),
-			udpAddr:  ua,
-			hasToken: true,
-			pmtuCap:  udpRelayMaxInnerPayload,
+			id:        id,
+			name:      name,
+			wsURL:     strings.TrimSpace(wsURL),
+			udpAddr:   ua,
+			hasToken:  true,
+			egressGen: egressGen,
+			pmtuCap:   udpRelayMaxInnerPayload,
 		}
 		copy(ep.token[:], rawTok)
 		built = append(built, ep)
@@ -406,23 +387,25 @@ func (m *MagicSock) configureRelayRegionsWithContext(ctx context.Context, seq ui
 		return
 	default:
 	}
-	if m.regionCfgSeq != seq {
+	if m.regionCfgSeq != seq || m.lastRegionCfg == nil {
 		m.regionCfgMu.Unlock()
 		return
 	}
 
 	m.udpRelayMu.Lock()
 	if len(built) == 0 {
-		// Preserve a recently-alive UDP relay if DNS failed transiently for configured regions;
-		// only clear unconditionally when no valid candidates were configured or nothing is fresh.
-		if candidates == 0 || !m.hasFreshUDPRelayLocked(cutoff) {
+		if candidates == 0 || strictPolicyErr != nil || !m.hasFreshUDPRelayLocked(cutoff) {
 			m.clearUDPRelayLocked()
+		}
+		if strictPolicyErr != nil {
+			m.udpRelayStrictErr, m.udpRelayStrictErrGen = strictPolicyErr, egressGen
 		}
 		m.udpRelayMu.Unlock()
 		m.regionCfgMu.Unlock()
 		m.signalRelayStatus()
 		return
 	}
+	m.udpRelayStrictErr, m.udpRelayStrictErrGen = nil, 0
 
 	// Copy liveness, RTT, and verified PMTU state for unchanged endpoints.
 	builtByID := make(map[string]*udpRelayRegionEndpoint, len(built))
@@ -438,12 +421,9 @@ func (m *MagicSock) configureRelayRegionsWithContext(ctx context.Context, seq ui
 		}
 	}
 
-	// Retain at most one recently-alive previous IP per region ID across round-robin or dual-stack
-	// DNS IP flips so we keep sending on the proven endpoint (no spurious WSS fallback) while
-	// probing the new IP in parallel; handleUDPRelayPacket prunes sticky duplicates on PONG.
 	stickyByID := make(map[string]*udpRelayRegionEndpoint)
 	for _, prev := range m.udpRelayRegions {
-		if prev.udpAddr == nil || !prev.hasToken {
+		if prev.udpAddr == nil || !prev.hasToken || prev.egressGen != egressGen {
 			continue
 		}
 		prevPong := atomic.LoadInt64(&prev.lastPongNs)
@@ -461,13 +441,14 @@ func (m *MagicSock) configureRelayRegionsWithContext(ctx context.Context, seq ui
 		curSticky := stickyByID[prev.id]
 		if curSticky == nil || (!prev.sticky && curSticky.sticky) || prevPong > atomic.LoadInt64(&curSticky.lastPongNs) {
 			stickyCopy := &udpRelayRegionEndpoint{
-				id:       prev.id,
-				name:     replacement.name,
-				wsURL:    replacement.wsURL,
-				udpAddr:  prev.udpAddr,
-				token:    replacement.token, // apply any rotated HMAC token
-				hasToken: replacement.hasToken,
-				sticky:   true,
+				id:        prev.id,
+				name:      replacement.name,
+				wsURL:     replacement.wsURL,
+				udpAddr:   prev.udpAddr,
+				token:     replacement.token,
+				hasToken:  replacement.hasToken,
+				sticky:    true,
+				egressGen: egressGen,
 			}
 			copyUDPRelayEndpointState(stickyCopy, prev)
 			stickyByID[prev.id] = stickyCopy
@@ -484,9 +465,8 @@ func (m *MagicSock) configureRelayRegionsWithContext(ctx context.Context, seq ui
 		best = built[0]
 	}
 	addrChanged := m.udpRelayAddr == nil || !udpAddrEqual(m.udpRelayAddr, best.udpAddr)
-	m.udpRelayAddr = best.udpAddr
-	m.udpRelayToken = best.token
-	m.udpRelayHasToken = best.hasToken
+	m.udpRelayAddr, m.udpRelayAddrGen = best.udpAddr, best.egressGen
+	m.udpRelayToken, m.udpRelayHasToken = best.token, best.hasToken
 	if m.homeRelayID == "" && best.id != "" {
 		m.setHomeRelayLocked(best.id)
 	}
@@ -573,32 +553,6 @@ func endpointInnerPayloadCap(r *udpRelayRegionEndpoint) int {
 }
 
 func (m *MagicSock) selectUDPRelayTargetWithMTU(destNodeID string) (*net.UDPAddr, [udpRelayTokenSize]byte, *udpRelayRegionEndpoint, int, bool) {
-	nowNs := time.Now().UnixNano()
-	cutoff := nowNs - int64(udpRelayFreshWindow)
-
-	m.udpRelayMu.RLock()
-	defer m.udpRelayMu.RUnlock()
-
-	if peerRegion := m.peerRelayHints[destNodeID]; peerRegion != "" {
-		for _, r := range m.udpRelayRegions {
-			if r.id == peerRegion && r.hasToken && r.udpAddr != nil && atomic.LoadInt64(&r.lastPongNs) >= cutoff {
-				return r.udpAddr, r.token, r, endpointInnerPayloadCap(r), true
-			}
-		}
-	}
-	for _, r := range m.udpRelayRegions {
-		if r.id == m.homeRelayID && r.hasToken && r.udpAddr != nil && atomic.LoadInt64(&r.lastPongNs) >= cutoff {
-			return r.udpAddr, r.token, r, endpointInnerPayloadCap(r), true
-		}
-	}
-	for _, r := range m.udpRelayRegions {
-		if r.hasToken && r.udpAddr != nil && atomic.LoadInt64(&r.lastPongNs) >= cutoff {
-			return r.udpAddr, r.token, r, endpointInnerPayloadCap(r), true
-		}
-	}
-	last := m.lastUDPRelayPongNs.Load()
-	if m.udpRelayAddr != nil && m.udpRelayHasToken && last >= cutoff {
-		return m.udpRelayAddr, m.udpRelayToken, nil, udpRelayMaxInnerPayload, true
-	}
-	return nil, [udpRelayTokenSize]byte{}, nil, udpRelayMaxInnerPayload, false
+	addr, tok, ep, maxInner, _, ok, _ := m.selectUDPRelayTargetForEgress(destNodeID)
+	return addr, tok, ep, maxInner, ok
 }

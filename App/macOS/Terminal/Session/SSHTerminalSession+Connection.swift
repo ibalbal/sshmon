@@ -149,7 +149,8 @@ extension SSHTerminalSession {
             intent: .new,
             restorationMode: .automatic,
             checkpointing: nil,
-            hostingResolver: DemoTerminalHostingResolver()
+            hostingResolver: DemoTerminalHostingResolver(),
+            provenance: .remote
         )
         status = .preview
     }
@@ -226,7 +227,8 @@ extension SSHTerminalSession {
                 intent: intent,
                 restorationMode: restorationMode,
                 checkpointing: checkpointing,
-                hostingResolver: hostingResolver
+                hostingResolver: hostingResolver,
+                provenance: target.local ? .local : .remote
             )
         } catch {
             let connErr = (error as? AirTTYConnError)
@@ -243,7 +245,8 @@ extension SSHTerminalSession {
         intent: AirTTYTerminalOpenIntent,
         restorationMode: TerminalRestorationMode,
         checkpointing: TerminalCheckpointContext?,
-        hostingResolver: any TerminalHostingResolver
+        hostingResolver: any TerminalHostingResolver,
+        provenance: TerminalSessionProvenance
     ) {
         if let previous = core {
             Task { @MainActor in await previous.detach() }
@@ -265,6 +268,7 @@ extension SSHTerminalSession {
             restorationMode: restorationMode,
             opening: intent,
             initialSize: currentPTYSize,
+            provenance: provenance,
             platformCallbacks: makePlatformCallbacks()
         )
         installCore(nextCore)
@@ -333,11 +337,12 @@ extension SSHTerminalSession {
                 linkChrome.reconnectStartedAt = nil
                 captureSemanticBaselineIfNeeded(from: observedCore)
             case .attached(let info):
-                status = .connected
+                let handshakeSettled = state.controlState != nil
+                status = handshakeSettled ? .connected : .connecting
                 linkChrome.reconnectStartedAt = nil
                 connectionError = nil
                 streamDenial = nil
-                if sessionSnapshot?.route != info.route || sessionSnapshot?.state != .connected {
+                if handshakeSettled, sessionSnapshot?.route != info.route || sessionSnapshot?.state != .connected {
                     lastObservedRouteKind = info.route.kind
                     sessionSnapshot = AirTTYSessionSnapshot(
                         route: info.route,
@@ -351,7 +356,7 @@ extension SSHTerminalSession {
                         captureSemanticBaselineIfNeeded(from: observedCore)
                     }
                 }
-                if previousStatus != .connected {
+                if handshakeSettled && previousStatus != .connected {
                     if focusOnNextConnection && isPresented {
                         terminal.requestFocusWhenAttached()
                     }

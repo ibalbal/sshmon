@@ -124,7 +124,7 @@ final class TerminalRenderStateAndFrameTests: XCTestCase {
     // MARK: - Palette Snapshot, Single-Transaction Coalescing & OSC Query Parity
 
     func testPaletteAllWritePathsCoalescingAndOSCQueryParity() throws {
-        let state = TerminalStateGuard(options: .init(cols: 20, rows: 4))
+        let state = TerminalStateGuard(options: .init(cols: 20, rows: 4, queryResponsePolicy: .localFull))
         let source = TerminalRenderSource(state: state)
         var frame = TerminalRenderFrame()
 

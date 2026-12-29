@@ -246,6 +246,105 @@ extension Terminal {
         guard absRow >= 0, absRow < target.lines.count else { return nil }
         return target.lines.existingLine(at: absRow)
     }
+
+    /// True ONLY when `BufferSemanticTracker.activeBlockID` is currently `.running` in `currentOutputGeneration`.
+    /// Historical `.running` blocks left behind by prior PTY generations never report as live running commands.
+    public func hasLiveRunningSemanticCommand() -> Bool {
+        guard !isCurrentBufferAlternate else { return false }
+        let tracker = buffer.semanticTracker
+        guard let id = tracker.activeBlockID, let meta = tracker.metadataByID[id] else { return false }
+        return meta.phase == .running && meta.outputGeneration == tracker.currentOutputGeneration
+    }
+
+    /// Authoritative current-generation OSC 133 `133;B` live command-input edit region.
+    /// Returns `nil` on alternate screen, after PTY generation advance or checkpoint cold restore, or without live `133;B`.
+    public func liveCommandEditRegion() -> TerminalLiveCommandEditRegion? {
+        guard !isCurrentBufferAlternate else { return nil }
+        let buf = buffer, tracker = buf.semanticTracker, totalLines = buf.lines.count
+        guard totalLines > 0, let id = tracker.activeBlockID, let meta = tracker.metadataByID[id],
+              meta.phase == .commandInput, meta.outputGeneration == tracker.currentOutputGeneration,
+              !meta.enteredAlternateScreen else { return nil }
+        var bAnchor: (row: Int, col: Int)?
+        for row in 0..<totalLines {
+            guard let markers = buf.lines.existingLine(at: row)?.semanticMarkers, !markers.isEmpty else { continue }
+            for marker in markers where marker.blockID == id {
+                switch marker.kind {
+                case .commandStart: bAnchor = (row, marker.col)
+                case .commandExecuted, .commandFinished: return nil
+                case .promptStart: break
+                }
+            }
+        }
+        guard let b = bAnchor, b.row >= 0, b.row < totalLines else { return nil }
+        let screenRow = rows > 0 ? max(0, min(rows - 1, buf.y)) : 0
+        let cursorCol = max(0, min(cols, buf.x))
+        let cursorAbsRow = min(max(0, buf.yBase + screenRow), totalLines - 1)
+        guard cursorAbsRow > b.row || (cursorAbsRow == b.row && cursorCol >= b.col) else { return nil }
+
+        var endRow = max(b.row, cursorAbsRow)
+        while endRow + 1 < totalLines, buf.lines.existingLine(at: endRow + 1)?.isWrapped == true { endRow += 1 }
+        let before = extractEditSpan(in: buf, startRow: b.row, startCol: b.col, endRow: cursorAbsRow, endColExclusive: cursorCol, trimEnd: false)
+        let after = extractEditSpan(in: buf, startRow: cursorAbsRow, startCol: cursorCol, endRow: endRow, endColExclusive: nil, trimEnd: true)
+        let afterEditScreenRow = max(screenRow + 1, (endRow - buf.yBase) + 1)
+        var hasRowsBelow = false
+        if afterEditScreenRow < rows {
+            for r in max(0, afterEditScreenRow)..<rows where (getActiveLine(row: r, in: .active)?.getTrimmedLength() ?? 0) > 0 {
+                hasRowsBelow = true; break
+            }
+        }
+        return TerminalLiveCommandEditRegion(
+            blockID: id, startRow: b.row, startCol: b.col, endRow: endRow,
+            textBeforeCursor: before, textAfterCursor: after, hasNonEmptyScreenRowsBelowEdit: hasRowsBelow
+        )
+    }
+
+    private func extractEditSpan(
+        in buf: Buffer, startRow: Int, startCol: Int, endRow: Int, endColExclusive: Int?, trimEnd: Bool
+    ) -> String {
+        let total = buf.lines.count
+        guard total > 0, startRow <= endRow else { return "" }
+        let s = max(0, min(startRow, total - 1)), e = max(s, min(endRow, total - 1))
+        var out = ""
+        for row in s...e {
+            guard let line = buf.lines.existingLine(at: row) else { continue }
+            if row > s && !line.isWrapped { out.append("\n") }
+            let left = (row == s) ? min(max(0, startCol), line.count) : 0
+            let right = (row == e && endColExclusive != nil) ? min(max(left, endColExclusive!), line.count) : line.count
+            guard left < right else { continue }
+            let nextWrapped = (row + 1 < total) && (buf.lines.existingLine(at: row + 1)?.isWrapped == true)
+            let trim = (row < e) ? !nextWrapped : trimEnd
+            out.append(line.translateToString(trimRight: trim, startCol: left, endCol: right, skipNullCellsFollowingWide: true) {
+                let ch = self.getCharacter(for: $0)
+                return ch == "\0" ? " " : ch
+            })
+        }
+        return out
+    }
+}
+
+/// Authoritative live OSC 133 `133;B` active command-input region verified by `BufferSemanticTracker`
+/// (`activeBlockID == blockID` and `outputGeneration == currentOutputGeneration`).
+public struct TerminalLiveCommandEditRegion: Sendable, Equatable {
+    public let blockID: UInt64
+    public let startRow: Int
+    public let startCol: Int
+    public let endRow: Int
+    public let textBeforeCursor: String
+    public let textAfterCursor: String
+    public let hasNonEmptyScreenRowsBelowEdit: Bool
+
+    public init(
+        blockID: UInt64, startRow: Int, startCol: Int, endRow: Int,
+        textBeforeCursor: String, textAfterCursor: String, hasNonEmptyScreenRowsBelowEdit: Bool
+    ) {
+        self.blockID = blockID
+        self.startRow = startRow
+        self.startCol = startCol
+        self.endRow = endRow
+        self.textBeforeCursor = textBeforeCursor
+        self.textAfterCursor = textAfterCursor
+        self.hasNonEmptyScreenRowsBelowEdit = hasNonEmptyScreenRowsBelowEdit
+    }
 }
 
 /// Immutable point-in-time snapshot of parser-owned interaction modes.

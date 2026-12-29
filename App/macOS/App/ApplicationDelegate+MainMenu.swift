@@ -59,6 +59,12 @@ extension ApplicationDelegate {
         model.toggleWorkbenchCommandBar(in: target)
     }
 
+    @objc func toggleWorkbenchCopilotBar(_ sender: Any?) {
+        guard let model, !model.isUpdatingServers else { return }
+        let target = keyWorkbenchController() ?? model.workbenchRouter.ensureWindow()
+        model.toggleWorkbenchCopilotBar(in: target)
+    }
+
     @objc func newTerminalTabInCurrentDirectory(_ sender: Any?) {
         guard let model, !model.isUpdatingServers else { return }
         if let workspace = keyWorkspaceController() {
@@ -230,6 +236,7 @@ extension ApplicationDelegate {
              #selector(openWorkbenchQuickLauncher(_:)),
              #selector(createNewWorkbenchBot(_:)),
              #selector(toggleWorkbenchCommandBar(_:)),
+             #selector(toggleWorkbenchCopilotBar(_:)),
              #selector(openCommandPalette(_:)):
             return model.map { !$0.isUpdatingServers } ?? false
         case #selector(toggleHost(_:)):

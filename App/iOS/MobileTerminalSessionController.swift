@@ -224,7 +224,7 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
             id: id, transport: transport, appearance: appearanceStore,
             checkpoints: checkpoints, checkpointing: validatedCheckpointing, hostingResolver: hostingResolver,
             restoring: read, restorationMode: restorationMode, opening: intent,
-            initialSize: clampedSize, platformCallbacks: callbacks
+            initialSize: clampedSize, provenance: .remote, platformCallbacks: callbacks
         )
 
         callbackBox.owner = self

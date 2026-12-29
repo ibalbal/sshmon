@@ -43,7 +43,7 @@ extension LocalPTYSession {
     func setVisualBellEnabled(_ enabled: Bool) { appearanceStore.visualBell = enabled; applyAppearanceToSurface() }
     func toggleVisualBell() { setVisualBellEnabled(!appearanceStore.visualBell) }
     func setOSC52Policy(_ policy: TerminalOSC52Policy) { appearanceStore.osc52Policy = policy; applyAppearanceToSurface() }
-    func toggleAllowOSC52Clipboard() { setOSC52Policy(appearanceStore.osc52Policy == .block ? .allow : .block) }
+    func toggleAllowOSC52Clipboard() { setOSC52Policy(appearanceStore.osc52Policy == .block ? .confirmToast : .block) }
 
     func observeAppearanceStore() {
         withObservationTracking {

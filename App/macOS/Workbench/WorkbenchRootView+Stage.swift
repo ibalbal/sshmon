@@ -74,6 +74,23 @@ extension WorkbenchRootView {
 
                 stageBody(for: stage, canSplit: canSplit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .bottom) {
+                        if state.copilotBarVisible && model.copilotCoordinator.preferences.isEnabled {
+                            MacCopilotBarView(
+                                coordinator: model.copilotCoordinator,
+                                attachment: model.activeCopilotAttachment(in: state),
+                                model: model,
+                                ownerWindow: ownerWindow,
+                                focusRevision: state.copilotBarFocusRevision,
+                                onDismiss: {
+                                    state.copilotBarVisible = false
+                                    model.copilotCoordinator.clearBarOutput()
+                                }
+                            )
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 10)
+                        }
+                    }
 
                 if bot == nil && (state.terminalCmdKBarVisible || state.pinTerminalAIBar) {
                     WorkbenchTerminalSummonBar(
@@ -285,8 +302,21 @@ extension WorkbenchRootView {
         }()
 
         if let config {
+            let copilotAttachment = model.activeCopilotAttachment(in: state)
+            let inputTick = model.activeCopilotHostBinding(in: state)?.inputActivityTick ?? 0
             WorkbenchTerminalStageHost(configuration: config)
                 .equatable()
+                .overlay(alignment: .bottomLeading) {
+                    if let copilotAttachment {
+                        MacCopilotCanvasOverlaySlot(
+                            coordinator: model.copilotCoordinator,
+                            attachment: copilotAttachment,
+                            inputTick: inputTick,
+                            isSuppressedByBar: state.copilotBarVisible,
+                            isDark: model.resolvedWorkbenchIsDark
+                        )
+                    }
+                }
         }
     }
 

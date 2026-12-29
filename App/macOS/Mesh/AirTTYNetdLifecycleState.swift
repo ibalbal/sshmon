@@ -191,7 +191,7 @@ extension AirTTYNetdLifecycle {
         case .localNetd:
             recordLifecycleNotice(.restartPending(sessions: nil, featuresLimited: true))
             snapshot.phase = .blocked(reason: .incompatibleLocalNetd)
-        case .peerNetd, nil:
+        case .peerNetd, .server, nil:
             return false
         }
         return true

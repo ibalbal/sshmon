@@ -98,6 +98,10 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     @ObservationIgnored var shouldLiveSyncDirectory: (() -> Bool)?
     @ObservationIgnored var onTabShortcut: ((TabShortcutAction) -> Void)?
     @ObservationIgnored var onCommandFinished: (@MainActor (TerminalCommandCompletion) -> Void)?
+    #if DEBUG
+    @ObservationIgnored var debugBeforeCommandFinishedHandoff: (@MainActor (TerminalCommandCompletion) async -> Void)?
+    @ObservationIgnored var debugAfterCommandFinishedHandoff: (@MainActor (TerminalCommandCompletion) -> Void)?
+    #endif
     @ObservationIgnored var onOutputChunk: (@MainActor (String) -> Void)?
     @ObservationIgnored var onLayoutChanged: (@MainActor () -> Void)?
     @ObservationIgnored var sftpSessionProvider: (() -> SSHSFTPSession?)?

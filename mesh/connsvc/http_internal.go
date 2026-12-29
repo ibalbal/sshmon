@@ -279,8 +279,13 @@ func (s *Service) handleOpenSSHDial(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.sshWork.Done()
 	ctx, cancel := grant.requestContext(r.Context())
-	dialCtx, stopDial := context.WithTimeout(ctx, openSSHDialTimeout(grant.target.TimeoutSeconds))
 	defer cancel()
+	if err := s.validateOpenSSHGrantEgress(grant.plan); err != nil {
+		s.recordHelperFailure(grant, err)
+		writeError(w, err, grant.auth.secretsSnapshot()...)
+		return
+	}
+	dialCtx, stopDial := context.WithTimeout(ctx, openSSHDialTimeout(grant.target.TimeoutSeconds))
 	remote, route, err := s.dialer.DialOpenSSH(dialCtx, grant.plan)
 	stopDial()
 	if err != nil {

@@ -32,6 +32,7 @@ struct AutonomyAndQuotaSettingsView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    MacCopilotSettingsSectionView(coordinator: model.copilotCoordinator)
                     choiceSection("默认执行权限", "每个 Bot 可单独覆盖；高危 Tier C 灾难操作始终强制人工确认", "默认：需要审批", approvalOptions, selected: store.defaults.approvalMode,
                                   note: "rm -rf /、强推主分支、磁盘擦除、删库及密钥外泄等 Tier C 操作硬编码拦截，任何模式均不可绕过。") { m in store.apply { $0.approvalMode = m } }
                     choiceSection("默认额度用完策略", "每个 Bot 可单独覆盖；由后台 airtty-netd 持久化守护，关窗与休眠唤醒后仍自动续跑", "默认：同引擎续跑", strategyOptions,

@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Compact floating Liquid Glass OSC 52 clipboard confirmation capsule shared by SSH and This Mac.
-/// Lives in the top-trailing overlay stack so terminal canvas height never shifts.
+/// Lives in the top-trailing overlay stack so terminal canvas height never shifts, with every action
+/// bound to the immutable `osc52.id` (TOCTOU protection) and adaptive 3-tier `ViewThatFits` stacking.
 struct MacTerminalOSC52PromptSlot: View {
     let host: MacTerminalHostBinding
     let isDark: Bool
@@ -12,13 +13,14 @@ struct MacTerminalOSC52PromptSlot: View {
 
     var body: some View {
         if let osc52 = host.overlay.pendingOSC52Clipboard {
+            let requestID = osc52.id
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     header(for: osc52)
                     HStack(spacing: 4) {
-                        allowOnceButton
-                        alwaysAllowButton
-                        denyButton
+                        allowOnceButton(requestID: requestID)
+                        alwaysAllowButton(requestID: requestID)
+                        denyButton(requestID: requestID)
                     }
                     .layoutPriority(1)
                 }
@@ -26,21 +28,22 @@ struct MacTerminalOSC52PromptSlot: View {
                 VStack(alignment: .leading, spacing: 6) {
                     header(for: osc52)
                     HStack(spacing: 4) {
-                        allowOnceButton
-                        alwaysAllowButton
-                        denyButton
+                        allowOnceButton(requestID: requestID)
+                        alwaysAllowButton(requestID: requestID)
+                        denyButton(requestID: requestID)
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     header(for: osc52)
                     HStack(spacing: 4) {
-                        allowOnceButton
-                        denyButton
+                        allowOnceButton(requestID: requestID)
+                        denyButton(requestID: requestID)
                     }
-                    alwaysAllowButton
+                    alwaysAllowButton(requestID: requestID)
                 }
             }
+            .id(requestID)
             .padding(.leading, 11)
             .padding(.trailing, 6)
             .padding(.vertical, 5)
@@ -73,7 +76,7 @@ struct MacTerminalOSC52PromptSlot: View {
         }
     }
 
-    private var allowOnceButton: some View {
+    private func allowOnceButton(requestID: UUID) -> some View {
         TerminalFloatingCapsuleButton(
             title: "写入剪贴板",
             systemImage: nil,
@@ -81,29 +84,29 @@ struct MacTerminalOSC52PromptSlot: View {
             isDark: isDark,
             emphasis: .primary(mint)
         ) {
-            host.confirmPendingOSC52Clipboard(alwaysAllow: false)
+            host.confirmPendingOSC52Clipboard(id: requestID, alwaysAllow: false)
         }
     }
 
-    private var alwaysAllowButton: some View {
+    private func alwaysAllowButton(requestID: UUID) -> some View {
         TerminalFloatingCapsuleButton(
             title: "始终允许",
             systemImage: nil,
             primaryText: primaryText,
             isDark: isDark
         ) {
-            host.confirmPendingOSC52Clipboard(alwaysAllow: true)
+            host.confirmPendingOSC52Clipboard(id: requestID, alwaysAllow: true)
         }
     }
 
-    private var denyButton: some View {
+    private func denyButton(requestID: UUID) -> some View {
         TerminalFloatingCapsuleButton(
             title: "拒绝",
             systemImage: nil,
             primaryText: secondary,
             isDark: isDark
         ) {
-            host.dismissPendingOSC52Clipboard()
+            host.dismissPendingOSC52Clipboard(id: requestID)
         }
     }
 }

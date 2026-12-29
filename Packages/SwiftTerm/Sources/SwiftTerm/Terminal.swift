@@ -1215,7 +1215,7 @@ open class Terminal {
         }
         switch prefix {
         case UInt8(ascii: "?"):
-            sendResponse(cc.CSI, "?\(keyboardEnhancementFlags.rawValue)u")
+            sendQueryResponse(.kittyKeyboard, cc.CSI, "?\(keyboardEnhancementFlags.rawValue)u")
             return true
         case UInt8(ascii: "="):
             let rawFlags = pars.first ?? 0
@@ -1308,6 +1308,9 @@ open class Terminal {
         
         func unhook ()
         {
+            guard terminal.allowsQueryResponse(.statusString) else {
+                return
+            }
             let newData = String (bytes: data, encoding: .ascii)
             var ok = 1 // 0 means the request is valid according to docs, but tests expect 0?
             var result: String
@@ -1336,7 +1339,7 @@ open class Terminal {
                 result = ""
 
             }
-            terminal.sendResponse (terminal.cc.DCS, "\(ok)$r\(result)", terminal.cc.ST)
+            terminal.sendQueryResponse (.statusString, terminal.cc.DCS, "\(ok)$r\(result)", terminal.cc.ST)
         }
     }
 
@@ -2139,6 +2142,10 @@ open class Terminal {
         guard !cleaned.isEmpty else {
             return
         }
+        // Unconditionally reject OSC 52 clipboard read queries ("?"), even if padded with whitespace.
+        if cleaned.count == 1, cleaned[0] == UInt8(ascii: "?") {
+            return
+        }
         let rem = cleaned.count % 4
         if rem == 2 {
             cleaned.append(UInt8(ascii: "="))
@@ -2372,7 +2379,7 @@ open class Terminal {
         
             // If the request is a query, reply with the current color definition
             if p+1 < data.endIndex && data [p+1] == UInt8 (ascii: "?") {
-                sendResponse (cc.OSC, "4;\(color);\(ansiColors [color].formatAsXcolor())", cc.ST)
+                sendQueryResponse (.colorPalette, cc.OSC, "4;\(color);\(ansiColors [color].formatAsXcolor())", cc.ST)
                 parsePos = p+2
                 if parsePos < data.endIndex && data [parsePos] == UInt8(ascii: ";"){
                     parsePos += 1
@@ -2399,7 +2406,7 @@ open class Terminal {
     }
     
     func reportColor (oscCode: Int, color: Color) {
-        sendResponse(cc.OSC, "\(oscCode);\(color.formatAsXcolor ())", cc.ST)
+        sendQueryResponse(.colorPalette, cc.OSC, "\(oscCode);\(color.formatAsXcolor ())", cc.ST)
     }
     
     // This handles both setting the foreground, but spill into background and cursor color
@@ -3256,6 +3263,9 @@ open class Terminal {
     //   The x's are hexadecimal digits 0-9 and A-F.
     func cmdDECRQCRA (_ pars: [Int], _ collect: cstring)
     {
+        guard allowsQueryResponse(.rectangularChecksum) else {
+            return
+        }
         var checksum: UInt32 = 0
         let rid = pars.count > 0 ? pars [0] : 1
         let _ = pars.count > 1 ? pars [1] : 0
@@ -3276,7 +3286,7 @@ open class Terminal {
             }
             result = String(format: "%04x", checksum)
         }
-        sendResponse (cc.DCS, "\(rid)!~\(result)", cc.ST)
+        sendQueryResponse (.rectangularChecksum, cc.DCS, "\(rid)!~\(result)", cc.ST)
     }
 
     // Dispatcher for CSI .* z commands
@@ -3510,56 +3520,62 @@ open class Terminal {
         case [10, 2]:
             tdel.windowCommand(source: self, command: .toggleFullScreen)
         case [14]:
+            guard allowsQueryResponse(.windowMetrics) else { return }
             if let r = tdel.windowCommand(source: self, command: .reportTextAreaPixelDimension) {
-                sendResponse(r)
+                sendQueryResponse(.windowMetrics, r)
             } else {
                 let cellSize = tdel.cellSizeInPixels(source: self) ?? (width: 10, height: 16)
-                sendResponse(cc.CSI, "4;\(rows * cellSize.height);\(cols * cellSize.width)t")
+                sendQueryResponse(.windowMetrics, cc.CSI, "4;\(rows * cellSize.height);\(cols * cellSize.width)t")
             }
         case [14, 2]:
+            guard allowsQueryResponse(.windowMetrics) else { return }
             if let r = tdel.windowCommand(source: self, command: .reportTerminalWindowPixelDimension) {
-                sendResponse(r)
+                sendQueryResponse(.windowMetrics, r)
             } else {
                 let cellSize = tdel.cellSizeInPixels(source: self) ?? (width: 10, height: 16)
-                sendResponse(cc.CSI, "4;\(rows * cellSize.height);\(cols * cellSize.width)t")
+                sendQueryResponse(.windowMetrics, cc.CSI, "4;\(rows * cellSize.height);\(cols * cellSize.width)t")
             }
         case [15]: // Report size in pixels
+            guard allowsQueryResponse(.windowMetrics) else { return }
             if let r = tdel.windowCommand(source: self, command: .reportSizeOfScreenInPixels) {
-                sendResponse(r)
+                sendQueryResponse(.windowMetrics, r)
             } else {
                 let cellSize = tdel.cellSizeInPixels(source: self) ?? (width: 10, height: 16)
-                sendResponse(cc.CSI, "5;\(rows * cellSize.height);\(cols * cellSize.width)t")
+                sendQueryResponse(.windowMetrics, cc.CSI, "5;\(rows * cellSize.height);\(cols * cellSize.width)t")
             }
         case [16]: // Report cell size in pixels
+            guard allowsQueryResponse(.windowMetrics) else { return }
             // If no value is returned send 16x10
             // TODO: should surface that to the UI, should not do this here
             if let r = tdel.windowCommand(source: self, command: .reportCellSizeInPixels) {
-                sendResponse(r)
+                sendQueryResponse(.windowMetrics, r)
             } else if let cellSize = tdel.cellSizeInPixels(source: self) {
-                sendResponse(cc.CSI, "6;\(cellSize.height);\(cellSize.width)t")
+                sendQueryResponse(.windowMetrics, cc.CSI, "6;\(cellSize.height);\(cellSize.width)t")
             } else {
-                sendResponse (cc.CSI, "6;16;10t")
+                sendQueryResponse (.windowMetrics, cc.CSI, "6;16;10t")
             }
         case [18]:
+            guard allowsQueryResponse(.windowMetrics) else { return }
             if let r = tdel.windowCommand(source: self, command: .reportTextAreaCharacters) {
-                sendResponse(r)
+                sendQueryResponse(.windowMetrics, r)
             } else {
-                sendResponse(cc.CSI, "8;\(rows);\(cols)t")
+                sendQueryResponse(.windowMetrics, cc.CSI, "8;\(rows);\(cols)t")
             }
         case [19]:
+            guard allowsQueryResponse(.windowMetrics) else { return }
             if let r = tdel.windowCommand(source: self, command: .reportScreenSizeCharacters) {
-                sendResponse(r)
+                sendQueryResponse(.windowMetrics, r)
             } else {
-                sendResponse(cc.CSI, "9;\(rows);\(cols)t")
+                sendQueryResponse(.windowMetrics, cc.CSI, "9;\(rows);\(cols)t")
             }
         case [20]:
             // Do not report the actual title back, as it can be exploited,
             // https://marc.info/?l=bugtraq&m=104612710031920&w=2
-            sendResponse (cc.OSC, "L", cc.ST)
+            sendQueryResponse (.windowMetrics, cc.OSC, "L", cc.ST)
         case [21]:
             // Do not report the actual content of the title back, as it can be exploited,
             // https://marc.info/?l=bugtraq&m=104612710031920&w=2
-            sendResponse (cc.OSC, "l", cc.ST)
+            sendQueryResponse (.windowMetrics, cc.OSC, "l", cc.ST)
         case [22, 0], [22, 0, 0]:
             terminalTitleStack = terminalTitleStack + [terminalTitle]
             terminalIconStack = terminalIconStack + [iconTitle]
@@ -3679,7 +3695,7 @@ open class Terminal {
     {
         if collect == [UInt8(ascii: ">")] {
             if pars.isEmpty || pars[0] == 0 {
-                sendResponse(cc.DCS, ">|SwiftTerm(1.0)", cc.ST)
+                sendQueryResponse(.terminalVersion, cc.DCS, ">|SwiftTerm(1.0)", cc.ST)
             }
             return
         }
@@ -3706,6 +3722,10 @@ open class Terminal {
     }
 
     func cmdDecRqm (_ pars: [Int], decMode: Bool) {
+        let namespace: TerminalModeNamespace = decMode ? .decPrivate : .ansi
+        guard allowsModeStatusQuery(namespace: namespace, mode: pars.first) else {
+            return
+        }
         let modeUnknown = 0
         let modeSet = 1
         let modeReset = 2
@@ -3717,7 +3737,7 @@ open class Terminal {
         let modeCouldBeImplementedButSet = 1
         
         guard let mode = pars.first else {
-            sendResponse (cc.CSI, ";0$y")
+            sendModeStatusResponse(namespace: namespace, mode: nil, status: modeUnknown)
             return
         }
         var res = modeUnknown
@@ -3856,11 +3876,7 @@ open class Terminal {
                 break
             }
         }
-        if decMode {
-            sendResponse (cc.CSI, "?\(mode);\(res)$y")
-        } else {
-            sendResponse (cc.CSI, "\(mode);\(res)$y")
-        }
+        sendModeStatusResponse(namespace: namespace, mode: mode, status: res)
     }
     
     //
@@ -3998,14 +4014,14 @@ open class Terminal {
             switch (param) {
             case 5:
                 // status report
-                sendResponse (cc.CSI, "0n")
+                sendQueryResponse (.deviceStatus, cc.CSI, "0n")
             case 6:
                 // cursor position
                 let y = max (1, buffer.y + 1 - (originMode ? buffer.scrollTop : 0))
                 let clampedX = min(buffer.x, max(0, cols - 1))
                 // Need the max, because the cursor could be before the leftMargin
                 let x = max (1, clampedX + 1 - (originMode ? buffer.marginLeft : 0))
-                sendResponse (cc.CSI, "\(y);\(x)R")
+                sendQueryResponse (.deviceStatus, cc.CSI, "\(y);\(x)R")
             default:
                 break;
             }
@@ -4019,19 +4035,19 @@ open class Terminal {
                 let clampedX = min(buffer.x, max(0, cols - 1))
                 // Need the max, because the cursor could be before the leftMargin
                 let x = max (1, clampedX + 1 - (usingMargins () ? buffer.marginLeft : 0))
-                sendResponse (cc.CSI, "?\(y);\(x);1R")
+                sendQueryResponse (.deviceStatus, cc.CSI, "?\(y);\(x);1R")
             case 15:
                 // Request printer status report, we respond "We are ready"
-                sendResponse(cc.CSI, "?10n")
+                sendQueryResponse(.extendedDeviceStatus, cc.CSI, "?10n")
                 break;
             case 25:
                 // We respond "User defined keys are locked"
-                sendResponse(cc.CSI, "?21n")
+                sendQueryResponse(.extendedDeviceStatus, cc.CSI, "?21n")
                 break;
             case 26:
                 // Requests keyboard type
                 // We respond "American keyboard", TODO: worth plugging something else?  Mac perhaps?
-                sendResponse(cc.CSI, "?27;1;0;0n")
+                sendQueryResponse(.extendedDeviceStatus, cc.CSI, "?27;1;0;0n")
     
                 break;
             case 53:
@@ -4040,23 +4056,23 @@ open class Terminal {
                 break;
             case 55:
                 // Request locator status
-                sendResponse(cc.CSI, "?53n")
+                sendQueryResponse(.extendedDeviceStatus, cc.CSI, "?53n")
             case 56:
                 // What kind of locator we have, we reply mouse, but perhaps on iOS we should respond something else
-                sendResponse(cc.CSI, "?57;1n")
+                sendQueryResponse(.extendedDeviceStatus, cc.CSI, "?57;1n")
             case 62:
                 // Macro space report
-                sendResponse(cc.CSI, "0*{")
+                sendQueryResponse(.extendedDeviceStatus, cc.CSI, "0*{")
             case 63:
                 // Requests checksum of macros, we return 0
                 let id = pars.count > 1 ? pars [1] : 0
-                sendResponse(cc.DCS, "\(id)!~0000", cc.ST)
+                sendQueryResponse(.extendedDeviceStatus, cc.DCS, "\(id)!~0000", cc.ST)
             case 75:
                 // Data integrity report, no issues:
-                sendResponse (cc.CSI, "?70n")
+                sendQueryResponse (.extendedDeviceStatus, cc.CSI, "?70n")
             case 85:
                 // Multiple session status, we reply single session
-                sendResponse (cc.CSI, "?83n")
+                sendQueryResponse (.extendedDeviceStatus, cc.CSI, "?83n")
             default:
                 break
             }
@@ -4148,7 +4164,7 @@ open class Terminal {
                 break
             } else if collect[0] == UInt8(ascii: "?") {
                 if pars == [4] {
-                    sendResponse(cc.CSI, ">4;\(modifyOtherKeys)m")
+                    sendQueryResponse(.modifyOtherKeys, cc.CSI, ">4;\(modifyOtherKeys)m")
                 }
                 break
             }
@@ -5056,17 +5072,31 @@ open class Terminal {
             if pars.count == 0 || pars [0] == 0 {
                 let vt525 = 65 // we identified as a vt525
                 let kbd = 1 // PC-style keyboard
-                sendResponse(cc.CSI, ">\(vt525);20;\(kbd)c")
+                sendQueryResponse(.secondaryDeviceAttributes, cc.CSI, ">\(vt525);20;\(kbd)c")
                 return
             }
             log ("Got a CSI > c with an unknown set of argument")
             return
         }
-        
-        // We should use a terminal emulation level, and not rely on the TERM name
-        // for now, "xterm" as a part of the name surfaces all the capabilities.
-        let name = options.termName
+
+        if collect == [UInt8 (ascii: "=")] {
+            // DA3 Tertiary Device Attributes (explicitly not reported)
+            return
+        }
+
+        // Send Device Attributes (Primary DA1)
         if collect == [] {
+            guard allowsQueryResponse(.primaryDeviceAttributes) else {
+                return
+            }
+            if queryResponsePolicy.usesMinimalPrimaryDA {
+                // Minimal, non-fingerprinting VT220 + ANSI color reply for remote sessions.
+                sendQueryResponse(.primaryDeviceAttributes, cc.CSI, "?62;22c")
+                return
+            }
+            // We should use a terminal emulation level, and not rely on the TERM name
+            // for now, "xterm" as a part of the name surfaces all the capabilities.
+            let name = options.termName
             let termVt525 = 65
             let sixel = options.enableSixelReported ? ";4" : ""
             let cols132 = 1
@@ -5076,29 +5106,13 @@ open class Terminal {
             let horizontalScrolling = 21
             let ansiColor = 22
             let rectangularEditing = 28
-            
-            // Send Device Attributes (Primary DA).1
+
             if name.hasPrefix("xterm") {
-                sendResponse (cc.CSI, "?\(termVt525)\(sixel);\(cols132);\(printer);\(decsera);\(horizontalScrolling);\(ansiColor);\(terminalStateInterrogation);\(rectangularEditing)c")
+                sendQueryResponse (.primaryDeviceAttributes, cc.CSI, "?\(termVt525)\(sixel);\(cols132);\(printer);\(decsera);\(horizontalScrolling);\(ansiColor);\(terminalStateInterrogation);\(rectangularEditing)c")
             } else if name.hasPrefix("screen") || name.hasPrefix ("rxvt-unicode") {
-                sendResponse (cc.CSI, "?\(cols132);\(printer)c")
+                sendQueryResponse (.primaryDeviceAttributes, cc.CSI, "?\(cols132);\(printer)c")
             } else if name.hasPrefix ("linux") {
-                sendResponse (cc.CSI, "?\(decsera)c")
-            }
-        } else if collect.count == 1 && collect [0] == UInt8 (ascii: ">") {
-            // xterm and urxvt
-            // seem to spit this
-            // out around ~370 times (?).
-            if name.hasPrefix ("xterm") {
-                sendResponse (cc.CSI, ">0;276;0c")
-            } else if name.hasPrefix ("rxvt-unicode") {
-                sendResponse (cc.CSI, ">85;95;0c")
-            } else if name.hasPrefix ("linux") {
-                // not supported by linux console.
-                // linux console echoes parameters.
-                sendResponse ("\(pars[0])c")
-            } else if name.hasPrefix ("screen") {
-                sendResponse (cc.CSI, ">83;40003;0c")
+                sendQueryResponse (.primaryDeviceAttributes, cc.CSI, "?\(decsera)c")
             }
         }
     }
@@ -5212,10 +5226,18 @@ open class Terminal {
         updateRange (startLine: buffer.scrollTop, endLine: buffer.scrollBottom)
     }
 
+    func csiS (_ pars: [Int], _ collect: cstring)
+    {
+        // Plain CSI Ps S is Scroll Up (SU). Private/intermediate CSI S forms such as
+        // XTSMGRAPHICS (CSI ? Pi ; Pa ; Pv S) must neither scroll nor emit replies.
+        guard collect.isEmpty else { return }
+        cmdScrollUp(pars)
+    }
+
     //
     // CSI Ps S  Scroll up Ps lines (default = 1) (SU).
     //
-    func cmdScrollUp (_ pars: [Int], _ collect: cstring)
+    func cmdScrollUp (_ pars: [Int])
     {
         let p = min (rows*2, max (pars.count == 0 ? 1 : pars [0], 1))
         let da = CharData.defaultAttr
@@ -5402,6 +5424,11 @@ open class Terminal {
      * that could be either [UInt8], Strings, or a single UInt8 value.
      */
     public func sendResponse (_ items: Any ...)
+    {
+        sendResponseItems(items)
+    }
+
+    func sendResponseItems (_ items: [Any])
     {
         var buffer: [UInt8] = []
         

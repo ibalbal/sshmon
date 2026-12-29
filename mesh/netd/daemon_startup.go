@@ -181,20 +181,14 @@ func newDaemonState(cfg Config, id *persistedIdentity, machineID string, pub ed2
 		d.ptyManager = ptyhost.NewHost(ptyhost.WithSessionCountChanged(d.ptySessionCountChanged))
 	}
 	d.forwardManager = newMeshForwardManager(d)
-	d.httpTransport = &http.Transport{
-		DialContext:         d.dialServerContext,
-		ForceAttemptHTTP2:   true,
-		MaxIdleConns:        16,
-		IdleConnTimeout:     60 * time.Second,
-		TLSHandshakeTimeout: 8 * time.Second,
-	}
+	d.coordTransport = newEgressHTTPTransport(d.dialCoordinationContext)
 	d.httpClient = &http.Client{
 		Timeout:   12 * time.Second,
-		Transport: d.httpTransport,
+		Transport: d.coordTransport,
 	}
 	d.wsDialer = &websocket.Dialer{
 		HandshakeTimeout: 8 * time.Second,
-		NetDialContext:   d.dialServerContext,
+		NetDialContext:   d.dialCoordinationContext,
 	}
 	d.signalMetricsNs.Store(int64(cfg.SignalMetricsInterval))
 
@@ -212,7 +206,7 @@ func (d *Daemon) startMeshTransport() error {
 	if relayOnly {
 		log.Printf("[netd] WARNING: AIRTTY_DEBUG_RELAY_ONLY=1 (debug only) forces relay for all Mesh peers and overrides DirectOnly (configured=%t)", d.netPrefs.DirectOnly)
 	}
-	ms, err := newMagicSock(d.cfg.UDPPort, d.identity.NodeID, d.pubKey, d.privKey, d.lookupPeerPublicKey, d.onDirectReady, d.publishDaemonStatusChange, relayOnly)
+	ms, err := newMagicSockWithPolicy(d.cfg.UDPPort, d.identity.NodeID, d.pubKey, d.privKey, d.lookupPeerPublicKey, d.onDirectReady, d.publishDaemonStatusChange, relayOnly, d.EgressPolicy())
 	if err != nil {
 		return err
 	}

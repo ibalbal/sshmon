@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"sshmon/mesh/conn/bypass"
 	"sshmon/mesh/sshcore"
 )
 
@@ -60,8 +61,19 @@ var (
 	// ErrInvalidTarget is returned by Planner when Target fails validation (HTTP 400).
 	ErrInvalidTarget = errors.New("invalid connection target")
 
-	// ErrRouteUnavailable is returned by Planner when a Mesh peer is offline or has no reachable path.
-	ErrRouteUnavailable = errors.New("mesh peer offline or no route available")
+	// ErrRouteUnavailable is returned when a Mesh peer is offline, has no reachable path,
+	// or strict TUN bypass fails closed (HARD-P0-5 / ACC-00-interface.md §4.3).
+	ErrRouteUnavailable = bypass.ErrRouteUnavailable
+
+	// ErrPrivacyModeConflict is returned when an operation conflicts with active relay-only
+	// privacy mode (ACC-00-interface.md §4.3). Because it is an APIError with
+	// ErrCodePrivacyModeConflict, conn.ToAPIError preserves the frozen code directly.
+	ErrPrivacyModeConflict = APIError{
+		Code:      ErrCodePrivacyModeConflict,
+		Message:   "direct path conflicts with relay-only privacy mode",
+		Retryable: false,
+		Stage:     StageRoute,
+	}
 )
 
 // SSHConfigResult captures the effective OpenSSH client directives resolved

@@ -45,15 +45,24 @@ extension TerminalSessionParserDriver {
             case .workingDirectory(let url):
                 if origin != .restore { signals.append(.workingDirectory(url)) }
             case .semanticMark(let mark):
-                if origin != .restore { signals.append(.semanticMark(Self.convertSemanticMark(mark))) }
+                if origin != .restore {
+                    if mark == .commandExecuted {
+                        activeRunningCommandEditGen = ptyEditMutationGeneration
+                    }
+                    signals.append(.semanticMark(Self.convertSemanticMark(mark)))
+                }
             case .semanticCommandFinished(let finished):
+                let frozenEditGen = (origin != .restore) ? activeRunningCommandEditGen : nil
+                if origin != .restore { activeRunningCommandEditGen = nil }
                 if canEmitLiveSideEffect(isLive: isLive) {
                     platformCallbacks.commandFinished?(TerminalCommandCompletion(
                         sessionID: sessionID,
+                        coreInstanceID: coreInstanceID,
                         blockID: finished.blockID,
                         revision: sliceSemanticRevision,
                         command: finished.command,
-                        exitCode: finished.exitCode
+                        exitCode: finished.exitCode,
+                        frozenEditGeneration: frozenEditGen
                     ))
                 }
             case .alternateScreen(let active):
@@ -281,6 +290,7 @@ extension TerminalSessionParserDriver {
     }
 
     private func resetShellMetadata() {
+        activeRunningCommandEditGen = nil
         _ = probes.dispatchSignals([.link(.shellReplaced)], into: &state)
         probes.applyRestoredMetadata(title: "", workingDirectory: nil, into: &state)
     }

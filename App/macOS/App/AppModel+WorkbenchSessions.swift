@@ -227,6 +227,7 @@ extension AppModel {
         wb.brokerCoordinator?.stop()
         wb.quotaCoordinator?.stop()
         wb.botStore?.shutdownAllTurns()
+        await wb.copilotCoordinator?.shutdown()
         let sessions = Array(wb.localPTYSessions.values)
         wb.localTabs.removeAll()
         await withTaskGroup(of: Void.self) { group in

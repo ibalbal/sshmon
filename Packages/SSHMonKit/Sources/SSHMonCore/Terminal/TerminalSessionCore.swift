@@ -14,6 +14,10 @@ public final class TerminalSessionCore: Identifiable {
     private var receivedFeedback = TerminalFeedbackBatch()
 
     public nonisolated let id: UUID
+    /// Process-unique object identity per `TerminalSessionCore` allocation (changes even when a session reinstalls a fresh Core with the same `id` UUID).
+    public nonisolated let instanceID = UUID()
+    public nonisolated let provenance: TerminalSessionProvenance
+    public nonisolated var queryResponsePolicy: TerminalQueryResponsePolicy { stateGuard.queryResponsePolicy }
     @ObservationIgnored private var published: TerminalSessionState
     public private(set) var state: TerminalSessionState {
         get {
@@ -128,25 +132,18 @@ public final class TerminalSessionCore: Identifiable {
         opening intent: AirTTYTerminalOpenIntent = .new,
         plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
         initialSize: TerminalSize,
+        provenance: TerminalSessionProvenance = .remote,
+        queryResponsePolicy: TerminalQueryResponsePolicy? = nil,
         platformCallbacks: TerminalSessionPlatformCallbacks = .init()
     ) {
         self.init(
-            id: id,
-            transport: transport,
-            appearance: appearance,
-            checkpoints: checkpoints,
-            checkpointing: checkpointing,
-            hostingResolver: hostingResolver,
-            restoring: read?.value, read: read,
-            restorationMode: restorationMode,
-            opening: intent,
-            plugins: plugins,
-            initialSize: initialSize,
-            platformCallbacks: platformCallbacks,
-            scheduler: SystemTerminalSessionScheduler.shared,
-            dateProvider: { Date() },
-            framePublishInterval: .milliseconds(16),
-            serializeStateOverride: nil
+            id: id, transport: transport, appearance: appearance, checkpoints: checkpoints,
+            checkpointing: checkpointing, hostingResolver: hostingResolver,
+            restoring: read?.value, read: read, restorationMode: restorationMode, opening: intent,
+            plugins: plugins, initialSize: initialSize, provenance: provenance,
+            queryResponsePolicy: queryResponsePolicy, platformCallbacks: platformCallbacks,
+            scheduler: SystemTerminalSessionScheduler.shared, dateProvider: { Date() },
+            framePublishInterval: .milliseconds(16), serializeStateOverride: nil
         )
     }
 
@@ -162,6 +159,8 @@ public final class TerminalSessionCore: Identifiable {
         opening intent: AirTTYTerminalOpenIntent = .new,
         plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
         initialSize: TerminalSize,
+        provenance: TerminalSessionProvenance = .remote,
+        queryResponsePolicy: TerminalQueryResponsePolicy? = nil,
         platformCallbacks: TerminalSessionPlatformCallbacks = .init(),
         scheduler: any TerminalSessionScheduling = SystemTerminalSessionScheduler.shared,
         dateProvider: @escaping @Sendable () -> Date = { Date() },
@@ -169,6 +168,7 @@ public final class TerminalSessionCore: Identifiable {
         serializeStateOverride: (@Sendable () throws -> Data)? = nil
     ) {
         self.id = id
+        self.provenance = provenance
         self.scrollPublication = TerminalScrollPublication(scheduler: scheduler)
         self.inputAppearance = appearance
         self.transport = transport
@@ -179,12 +179,14 @@ public final class TerminalSessionCore: Identifiable {
         self.restorationMode = restorationMode
         self.openingIntent = intent
         let clampedSize = TerminalSize(cols: max(2, initialSize.cols), rows: max(1, initialSize.rows))
+        let resolvedQueryPolicy = queryResponsePolicy ?? provenance.defaultQueryResponsePolicy
         let options = TerminalOptions(
             cols: clampedSize.cols,
             rows: clampedSize.rows,
             cursorStyle: Self.mapCursorStyle(appearance.cursorStyle),
             scrollback: appearance.scrollbackLines,
-            allowRemoteDECCOLMResize: restorationMode == .historyOnly
+            allowRemoteDECCOLMResize: restorationMode == .historyOnly,
+            queryResponsePolicy: resolvedQueryPolicy
         )
         let guardState = TerminalStateGuard(options: options)
         self.stateGuard = guardState
@@ -214,7 +216,7 @@ public final class TerminalSessionCore: Identifiable {
         self.published = initialState
 
         let driver = TerminalSessionParserDriver(
-            id: id, stateGuard: guardState, transport: transport, plugins: plugins,
+            id: id, coreInstanceID: instanceID, stateGuard: guardState, transport: transport, plugins: plugins,
             initialSize: clampedSize, initialOSC52Policy: appearance.osc52Policy,
             platformCallbacks: platformCallbacks, scheduler: scheduler,
             framePublishInterval: framePublishInterval, checkpoints: checkpoints,

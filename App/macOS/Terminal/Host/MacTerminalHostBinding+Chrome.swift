@@ -69,14 +69,15 @@ extension MacTerminalHostBinding {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let preview = String(cleanLabel(singleLine).prefix(80))
         overlay.pendingOSC52Clipboard = PendingOSC52ClipboardRequest(
+            id: UUID(),
             text: text,
             byteCount: byteCount,
             preview: preview.isEmpty ? "(\(byteCount) B)" : preview
         )
     }
 
-    func confirmPendingOSC52Clipboard(alwaysAllow: Bool = false) {
-        guard let pending = overlay.pendingOSC52Clipboard, let shell else { return }
+    func confirmPendingOSC52Clipboard(id: UUID, alwaysAllow: Bool = false) {
+        guard let pending = overlay.pendingOSC52Clipboard, pending.id == id, let shell else { return }
         overlay.pendingOSC52Clipboard = nil
         if alwaysAllow { onSelectOSC52?(.allow) }
         shell.clipboard.clearContents()
@@ -85,7 +86,8 @@ extension MacTerminalHostBinding {
         shell.window?.makeFirstResponder(shell)
     }
 
-    func dismissPendingOSC52Clipboard() {
+    func dismissPendingOSC52Clipboard(id: UUID) {
+        guard let pending = overlay.pendingOSC52Clipboard, pending.id == id else { return }
         overlay.pendingOSC52Clipboard = nil
         shell?.window?.makeFirstResponder(shell)
     }

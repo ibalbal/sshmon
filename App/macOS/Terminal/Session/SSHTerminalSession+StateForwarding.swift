@@ -31,7 +31,7 @@ extension SSHTerminalSession {
 
     var allowOSC52Clipboard: Bool {
         get { osc52Policy != .block }
-        set { setOSC52Policy(newValue ? .allow : .block) }
+        set { setOSC52Policy(newValue ? .confirmToast : .block) }
     }
 
     /// Single source of truth for whether this remote pane displays its interactive terminal
