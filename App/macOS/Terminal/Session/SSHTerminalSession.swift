@@ -21,6 +21,9 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     var splitPaneSlot: Int = 0
     let server: ServerDefinition
     let isDemo: Bool
+    let isSharedGuestSession: Bool
+    var onTerminateSharedGuest: (@MainActor () -> Void)?
+    @ObservationIgnored var canTerminateSharedGuest: (@MainActor () -> Bool)?
     let appearanceStore: TerminalAppearanceStore
     let terminal: SSHShellView
     let surfaceView: MacTerminalSurfaceView
@@ -102,7 +105,7 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     @ObservationIgnored var existingBoundLocalPortProvider: ((Int) -> Int?)?
     @ObservationIgnored var onConnectionPhaseChange: (() -> Void)?
     @ObservationIgnored var onCleanupEphemeralPortForwards: (() -> Void)?
-    @ObservationIgnored var crossServerSessionFactory: ((ServerDefinition, Int, TerminalPaneID?) -> SSHTerminalSession?)?
+    @ObservationIgnored var crossServerSessionFactory: ((ServerDefinition, Int, TerminalPaneID?, Bool) -> SSHTerminalSession?)?
     @ObservationIgnored var onTerminalNotification: ((TerminalNotificationPayload) -> Void)?
     @ObservationIgnored var onActivityStateChanged: (() -> Void)?
     @ObservationIgnored var onOpenCommandPalette: (() -> Void)? {
@@ -142,12 +145,14 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
         checkpoints: TerminalCheckpointStore? = nil,
         checkpointingProvider: (@MainActor () -> TerminalCheckpointContext?)? = nil,
         hostingResolverProvider: (@MainActor () -> any TerminalHostingResolver)? = nil,
-        closeConfirmation: MacTerminalCloseConfirmation = MacTerminalCloseConfirmation()
+        closeConfirmation: MacTerminalCloseConfirmation = MacTerminalCloseConfirmation(),
+        isSharedGuestSession: Bool = false
     ) {
         self.id = id
         self.instanceNumber = max(1, instanceNumber)
         self.server = server
         self.isDemo = isDemo
+        self.isSharedGuestSession = isSharedGuestSession
         if !isDemo && !server.isPeerSelfHost && server.id != WorkbenchNodeItem.localMacNodeID {
             self.originalBinding = AirTTYConnectionPresentation.shared.bindingRegistry.map {
                 AirTTYMacEditorBinding(.server(server.id), in: $0)
@@ -159,7 +164,11 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
         self.ensureMeshDaemonReadyProvider = ensureMeshDaemonReady
         self.appearanceStore = appearanceStore
         self.checkpoints = checkpoints ?? Self.makeFallbackCheckpointStore(isDemo: isDemo)
-        self.checkpointingProvider = checkpointingProvider ?? { nil }
+        if isSharedGuestSession {
+            self.checkpointingProvider = { nil }
+        } else {
+            self.checkpointingProvider = checkpointingProvider ?? { nil }
+        }
         self.closeConfirmation = closeConfirmation
         self.hostingResolverProvider = hostingResolverProvider ?? {
             if isDemo { return DemoTerminalHostingResolver() }

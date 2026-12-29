@@ -122,10 +122,11 @@ extension SSHTerminalSession {
     ) {
         guard !isDemo else { return }
         setHasStarted(true)
-        let plan = MacPaneRestore(read: read, intent: intent, mode: restorationMode, trigger: attachmentTrigger)
+        let effectiveRead = isSharedGuestSession ? nil : read
+        let plan = MacPaneRestore(read: effectiveRead, intent: intent, mode: restorationMode, trigger: attachmentTrigger)
         attachmentTrigger = plan.trigger
         openCore(
-            read: read,
+            read: effectiveRead,
             intent: plan.intent,
             restorationMode: plan.mode,
             focusOnConnect: false

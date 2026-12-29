@@ -125,9 +125,15 @@ extension SSHTerminalSession: TerminalSplitPane {
     var splitTitle: String { tabServerTitle }
 
     func closePreviewOrIdlePane() -> Bool {
-        guard isDemo || core == nil else { return false }
-        stopSinglePane()
-        return true
+        if isDemo || core == nil {
+            stopSinglePane()
+            return true
+        }
+        if isSharedGuestSession {
+            Task { await detachSinglePane() }
+            return true
+        }
+        return false
     }
 
     func syncSplitFocus(windowIsKey: Bool) { _splitContainer?.syncInputFocus(windowIsKey: windowIsKey) }

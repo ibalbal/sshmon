@@ -6,8 +6,13 @@ public enum TerminalSessionDirectory {
 
         var sources: [TerminalSessionKey: Sources] = [:]
         for tab in input.openTabs {
-            if let current = sources[tab.key]?.tab, current.takesPrecedence(over: tab) { continue }
-            sources[tab.key, default: Sources()].tab = tab
+            if tab.isSharedGuestWatch {
+                if let current = sources[tab.key]?.watchTab, current.takesPrecedence(over: tab) { continue }
+                sources[tab.key, default: Sources()].watchTab = tab
+            } else {
+                if let current = sources[tab.key]?.tab, current.takesPrecedence(over: tab) { continue }
+                sources[tab.key, default: Sources()].tab = tab
+            }
         }
         for checkpoint in input.checkpoints {
             if case .direct(let id) = checkpoint.key, id != checkpoint.sessionID { continue }
@@ -47,14 +52,22 @@ public enum TerminalSessionDirectory {
                     continue
                 }
             }
-            // Management of somebody else's PTY must depend only on the host record,
-            // even if local tab, archive or removal identifiers happen to collide.
-            let visitor = host?.role == .owner && source.info?.opener.kind == .share
-            let visible = visitor ? Sources(info: source.info) : source
+            // Host owners can watch a shared visitor PTY in an ephemeral watch tab (`isSharedGuestWatch`),
+            // while owner panes, checkpoints, and removal permits stay strictly isolated even if keys collide.
+            // A still-open watch tab also remains visitor-scoped after the host list drops an exited guest PTY.
+            let isVisitorHost = host?.role == .owner && source.info?.opener.kind == .share
+            let isOrphanWatch = host?.role == .owner && source.info == nil && source.watchTab != nil
+            let visitor = isVisitorHost || isOrphanWatch
+            let visible: Sources
+            if visitor {
+                visible = Sources(tab: source.watchTab, checkpoint: nil, info: isVisitorHost ? source.info : nil, failure: nil)
+            } else {
+                visible = Sources(tab: source.tab, checkpoint: source.checkpoint, info: source.info, failure: source.failure)
+            }
             let life = visible.liveness(host)
             let role = host?.role ?? .owner
             let hosting = id.hosting(localNodeID: input.localNodeID)
-            let actions = visitor ? visible.visitorActions(hosting) : visible.ownActions(life, role: role, hosting: hosting)
+            let actions = visitor ? visible.visitorActions(life, hosting: hosting) : visible.ownActions(life, role: role, hosting: hosting)
             let row = TerminalSessionRow(id: id, callerRole: role, hostInfo: visible.info,
                 serverID: visible.info?.serverID ?? visible.tab?.serverID ?? visible.checkpoint?.serverID,
                 checkpoint: visible.checkpoint, openTab: visible.tab?.ref, liveness: life,
@@ -80,6 +93,7 @@ public enum TerminalSessionDirectory {
 
     private struct Sources {
         var tab: TerminalOpenTab?
+        var watchTab: TerminalOpenTab?
         var checkpoint: TerminalCheckpointRef?
         var info: AirTTYPTYSessionInfo?
         var failure: TerminalRemovalFailure?
@@ -108,9 +122,18 @@ public enum TerminalSessionDirectory {
             }
         }
 
-        func visitorActions(_ hosting: TerminalHosting) -> Set<TerminalSessionAction> {
+        func visitorActions(_ life: TerminalSessionLiveness, hosting: TerminalHosting) -> Set<TerminalSessionAction> {
             var actions: Set<TerminalSessionAction> = []
-            if info?.exited == false { actions.insert(.terminate) }
+            if tab != nil {
+                actions.insert(.focus)
+                actions.insert(.closeDisplay)
+            }
+            if life == .live, info?.exited == false {
+                if tab == nil || tab?.state == .disconnected || tab?.state == .failed {
+                    actions.insert(.attach)
+                }
+                actions.insert(.terminate)
+            }
             if hosting == .localDaemon, let share = info?.opener.shareID,
                !share.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 actions.insert(.revokeShare)

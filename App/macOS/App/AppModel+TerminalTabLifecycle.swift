@@ -14,10 +14,17 @@ extension AppModel {
             onSettled?()
             return
         }
-        if target.splitContainer.panes.allSatisfy({ $0.isDemo || $0.core == nil }) {
-            target.stop()
-            removeSettledRemoteTab(tabID)
-            onSettled?()
+        if target.splitContainer.panes.allSatisfy({ $0.isDemo || $0.isSharedGuestSession || $0.core == nil }) {
+            if target.splitContainer.panes.contains(where: \.isSharedGuestSession) {
+                Task { @MainActor [weak self] in
+                    let outcome = await self?.closeUnattachedRemoteTab(tabID)
+                    if outcome == .forgotten { onSettled?() }
+                }
+            } else {
+                target.stop()
+                removeSettledRemoteTab(tabID)
+                onSettled?()
+            }
             return
         }
         let liveIdentities = captureLiveAttachmentIdentities(for: target)
@@ -67,7 +74,13 @@ extension AppModel {
         guard let target = session(byTabID: tabID) else { return .forgotten }
         var firstFailure: TerminalForgetOutcome?
         for pane in target.splitContainer.panes {
-            let outcome = await settlePane(pane)
+            let outcome: TerminalForgetOutcome
+            if pane.isSharedGuestSession {
+                await pane.detachSinglePane()
+                outcome = .forgotten
+            } else {
+                outcome = await settlePane(pane)
+            }
             guard session(byTabID: tabID) === target else { return .forgotten }
             if outcome == .forgotten {
                 if target.splitContainer.hasSplits {
@@ -91,7 +104,7 @@ extension AppModel {
 
     func captureLiveAttachmentIdentities(for tab: SSHTerminalSession) -> [TerminalPaneID: TerminalAttachmentIdentity] {
         var result: [TerminalPaneID: TerminalAttachmentIdentity] = [:]
-        for pane in tab.splitContainer.panes where !pane.isDemo {
+        for pane in tab.splitContainer.panes where !pane.isDemo && !pane.isSharedGuestSession {
             if let identity = pane.currentAttachmentIdentity {
                 result[pane.id] = identity
             }

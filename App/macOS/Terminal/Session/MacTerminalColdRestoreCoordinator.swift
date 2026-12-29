@@ -19,6 +19,7 @@ struct MacColdRestorePlan: Sendable {
         let restorationMode: TerminalRestorationMode
         let ptySessionID: String?
         let initialControlClaim: InitialControlClaimPolicy
+        let isSharedGuestSession: Bool
 
         init(
             sessionID: TerminalPaneID,
@@ -31,7 +32,8 @@ struct MacColdRestorePlan: Sendable {
             openIntent: AirTTYTerminalOpenIntent,
             restorationMode: TerminalRestorationMode,
             ptySessionID: String?,
-            initialControlClaim: InitialControlClaimPolicy = .never
+            initialControlClaim: InitialControlClaimPolicy = .never,
+            isSharedGuestSession: Bool = false
         ) {
             self.sessionID = sessionID
             self.serverID = serverID
@@ -44,6 +46,7 @@ struct MacColdRestorePlan: Sendable {
             self.restorationMode = restorationMode
             self.ptySessionID = ptySessionID
             self.initialControlClaim = initialControlClaim
+            self.isSharedGuestSession = isSharedGuestSession
         }
     }
 
@@ -121,6 +124,7 @@ final class MacTerminalColdRestoreCoordinator {
 
         let livePTYSessions: [String: AirTTYPTYSessionInfo]
         let listSucceeded: Bool
+        var livePeerPTYSessions: [String: [String: AirTTYPTYSessionInfo]] = [:]
         if let connectionService {
             do {
                 let listed = try await connectionService.ptySessions.list(peerNodeID: nil)
@@ -133,6 +137,22 @@ final class MacTerminalColdRestoreCoordinator {
                 coldRestoreLogger.warning("Cold restore ptySessions.list unavailable: \(error.localizedDescription, privacy: .public)")
                 livePTYSessions = [:]
                 listSucceeded = false
+            }
+            if let manifest {
+                let allLeaves = manifest.workbenchTabs.flatMap(\.leaves)
+                    + manifest.windows.flatMap { $0.tabs ?? [] }.flatMap(\.leaves)
+                let referencedPeers = Set(allLeaves.compactMap { peerNodeIDByServerID[$0.serverID] })
+                for peerID in referencedPeers {
+                    do {
+                        let listed = try await connectionService.ptySessions.list(peerNodeID: peerID)
+                        livePeerPTYSessions[peerID] = Dictionary(
+                            listed.map { ($0.ptySessionID, $0) },
+                            uniquingKeysWith: { first, _ in first }
+                        )
+                    } catch {
+                        coldRestoreLogger.warning("Cold restore peer ptySessions.list unavailable for \(peerID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    }
+                }
             }
         } else {
             livePTYSessions = [:]
@@ -167,6 +187,7 @@ final class MacTerminalColdRestoreCoordinator {
                     peerNodeIDByServerID: peerNodeIDByServerID,
                     readsBySessionID: readsBySessionID,
                     livePTYSessions: livePTYSessions,
+                    livePeerPTYSessions: livePeerPTYSessions,
                     listSucceeded: listSucceeded,
                     claimedSessionIDs: &claimedSessionIDs
                 ) {
@@ -204,6 +225,7 @@ final class MacTerminalColdRestoreCoordinator {
                             peerNodeIDByServerID: peerNodeIDByServerID,
                             readsBySessionID: readsBySessionID,
                             livePTYSessions: livePTYSessions,
+                            livePeerPTYSessions: livePeerPTYSessions,
                             listSucceeded: listSucceeded,
                             claimedSessionIDs: &claimedSessionIDs
                         ) {
@@ -236,6 +258,7 @@ final class MacTerminalColdRestoreCoordinator {
         peerNodeIDByServerID: [UUID: String],
         readsBySessionID: [UUID: AirTTYCheckpointRead],
         livePTYSessions: [String: AirTTYPTYSessionInfo],
+        livePeerPTYSessions: [String: [String: AirTTYPTYSessionInfo]],
         listSucceeded: Bool,
         claimedSessionIDs: inout Set<TerminalPaneID>
     ) -> MacColdRestorePlan.TabPlan? {
@@ -244,7 +267,8 @@ final class MacTerminalColdRestoreCoordinator {
         for leaf in tab.leaves {
             guard leaf.isLocal || knownServerIDs.contains(leaf.serverID) else { continue }
             guard claimedSessionIDs.insert(leaf.sessionID).inserted else { continue }
-            let expectedHostNodeID = peerNodeIDByServerID[leaf.serverID] ?? identityProvider.selfNodeID
+            let peerNodeID = peerNodeIDByServerID[leaf.serverID]
+            let expectedHostNodeID = peerNodeID ?? identityProvider.selfNodeID
             // A pane's checkpoint carries the pane's UUID.
             let candidateRead = readsBySessionID[leaf.sessionID.rawValue]
             let read: AirTTYCheckpointRead?
@@ -259,7 +283,36 @@ final class MacTerminalColdRestoreCoordinator {
                 read = nil
             }
             let cp = read?.checkpoint
-            let isPeerLeaf = (peerNodeIDByServerID[leaf.serverID] != nil)
+            let isPeerLeaf = (peerNodeID != nil)
+            // Determine shared-guest ownership BEFORE consuming any checkpoint or control lease.
+            let candidateTarget = AirTTYPTYControlState.coldRestoreTarget(archive: cp, layoutPTY: leaf.ptySessionID)
+            let liveInfo: AirTTYPTYSessionInfo? = candidateTarget.flatMap { target in
+                if let peerNodeID {
+                    return livePeerPTYSessions[peerNodeID]?[target]
+                }
+                return listSucceeded ? livePTYSessions[target] : nil
+            }
+            if let target = candidateTarget, let live = liveInfo, live.opener.kind == .share {
+                guard !live.exited else { continue }
+                let observeDecision = AirTTYPTYControlState.resume(
+                    ptySessionID: target, resumeOffset: 0, archive: nil, confirmed: nil
+                )
+                leafPlans.append(MacColdRestorePlan.LeafPlan(
+                    sessionID: leaf.sessionID,
+                    serverID: leaf.serverID,
+                    isLocal: leaf.isLocal,
+                    instanceNumber: leaf.instanceNumber,
+                    splitPaneSlot: leaf.splitPaneSlot,
+                    localDirectory: nil,
+                    checkpointRead: nil,
+                    openIntent: .restore(observeDecision.resume),
+                    restorationMode: isForeground ? .automatic : .deferredAttach,
+                    ptySessionID: target,
+                    initialControlClaim: .never,
+                    isSharedGuestSession: true
+                ))
+                continue
+            }
             let resolved = Self.resolveLeafIntentAndMode(
                 checkpoint: cp,
                 fallbackPTYID: leaf.ptySessionID,
@@ -272,9 +325,7 @@ final class MacTerminalColdRestoreCoordinator {
                 continue
             }
             let initialControlClaim: InitialControlClaimPolicy
-            if leaf.isLocal, resolved.mode != .historyOnly, let target = resolved.ptySessionID,
-               listSucceeded, let live = livePTYSessions[target], !live.exited,
-               live.opener.kind != .share {
+            if leaf.isLocal, resolved.mode != .historyOnly, let live = liveInfo, !live.exited {
                 initialControlClaim = .ifUncontrolled
             } else {
                 initialControlClaim = .never
@@ -290,7 +341,8 @@ final class MacTerminalColdRestoreCoordinator {
                 openIntent: resolved.intent,
                 restorationMode: resolved.mode,
                 ptySessionID: resolved.ptySessionID,
-                initialControlClaim: initialControlClaim
+                initialControlClaim: initialControlClaim,
+                isSharedGuestSession: false
             ))
         }
         guard let host = leafPlans.first else { return nil }

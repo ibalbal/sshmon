@@ -117,14 +117,18 @@ public struct TerminalOpenTab: Sendable {
     public let state: State
     public let attachedAt: ContinuousClock.Instant?
     public let serverID: String?
+    /// True when this open display is an ephemeral host-owner watch tab for a guest's shared PTY.
+    public let isSharedGuestWatch: Bool
 
     public init(key: TerminalSessionKey, ref: TerminalOpenTabRef, state: State,
-                attachedAt: ContinuousClock.Instant?, serverID: String? = nil) {
+                attachedAt: ContinuousClock.Instant?, serverID: String? = nil,
+                isSharedGuestWatch: Bool = false) {
         self.key = key
         self.ref = ref
         self.state = state
         self.attachedAt = state == .attached ? attachedAt : nil
         self.serverID = serverID
+        self.isSharedGuestWatch = isSharedGuestWatch
     }
 }
 

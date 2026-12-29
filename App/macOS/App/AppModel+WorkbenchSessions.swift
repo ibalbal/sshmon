@@ -98,6 +98,16 @@ extension AppModel {
             )
         }
         bindManagement(to: session.terminal)
+        if session.isSharedGuestSession {
+            let paneID = session.id
+            session.canTerminateSharedGuest = { [weak self] in
+                self?.canTerminateSharedGuestPane(paneID) ?? false
+            }
+            session.onTerminateSharedGuest = { [weak self, weak session] in
+                guard let self, let session else { return }
+                self.requestTerminateSharedGuestPane(session.id, in: session.terminal.window)
+            }
+        }
         session.onSwitchTabByDeltaRequested = { [weak self] delta in
             guard let controller = owner() else { return }
             self?.workbenchRouter.stepActiveSession(by: delta, in: controller)
@@ -149,7 +159,7 @@ extension AppModel {
         guard let session = workbenchApp.localPTYSessions[sessionID] else {
             return
         }
-        if session.isDemo {
+        if session.isDemo || session.isSharedGuestSession {
             Task { @MainActor [weak self] in
                 await session.detach()
                 self?.settleLocalPTYForgetOutcome(.forgotten, sessionID: sessionID)

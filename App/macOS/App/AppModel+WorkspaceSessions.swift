@@ -176,7 +176,8 @@ extension AppModel {
         for id: UUID,
         explicitID: TerminalPaneID? = nil,
         tabID: TerminalTabID = TerminalTabID(),
-        instanceNumber explicitInstance: Int? = nil
+        instanceNumber explicitInstance: Int? = nil,
+        isSharedGuestSession: Bool = false
     ) -> SSHTerminalSession? {
         guard !isShuttingDown, let state = states[id] else { return nil }
         let instance: Int
@@ -203,14 +204,15 @@ extension AppModel {
             appearanceStore: terminalAppearanceStore,
             checkpoints: terminalCheckpointStore,
             checkpointingProvider: { [weak self] in
-                self?.trustedIdentityProvider.checkpointContext(for: serverDef)
+                isSharedGuestSession ? nil : self?.trustedIdentityProvider.checkpointContext(for: serverDef)
             },
             hostingResolverProvider: { [weak self] in
                 let isDirect = !(self?.meshController.usesInProcessEngine ?? true)
                 return self?.trustedIdentityProvider.hostingResolver(for: serverDef, isDirectDaemon: isDirect)
                     ?? MacTerminalHostingResolver(isDirectDaemon: false, expectedPeerNodeID: serverDef.isPeerSelfHost ? serverDef.peerNodeID : nil)
             },
-            closeConfirmation: terminalCloseConfirmation
+            closeConfirmation: terminalCloseConfirmation,
+            isSharedGuestSession: isSharedGuestSession
         )
         registerRemoteTab(session)
         return session

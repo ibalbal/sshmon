@@ -192,24 +192,25 @@ extension AppModel {
         var denials = catalog.denials
         func add(_ core: TerminalSessionCore?, attachment: TerminalOpenTab.Attachment?,
                  pty: String?, ref: TerminalOpenTabRef,
-                 server: UUID, failure: Bool?, denial: String?) {
+                 server: UUID, failure: Bool?, denial: String?, isSharedGuestWatch: Bool) {
             guard let core, let node = hostNode(for: server) else { return }
             let key: TerminalSessionKey
-            if let retry = catalog.pending.first(where: { $0.value.core === core }) {
+            if !isSharedGuestWatch, let retry = catalog.pending.first(where: { $0.value.core === core }) {
                 key = retry.key
             } else if let pty, !pty.isEmpty {
                 key = .hosted(accountID: account, hostNodeID: node, ptySessionID: pty)
             } else {
                 key = .direct(sessionID: core.id)
             }
-            if let failure, removals[key] == nil {
+            if !isSharedGuestWatch, let failure, removals[key] == nil {
                 removals[key] = .init(core: core, failure: .init(hostExitConfirmed: failure), tab: ref,
                                       serverID: server == WorkbenchNodeItem.localMacNodeID ? nil : server.uuidString)
             }
             if let denial { denials[key] = .init(reason: denial) }
             tabs.append(.init(key: key, ref: ref, state: core.directoryState,
                               attachedAt: attachment?.attachedAt(in: core),
-                              serverID: server == WorkbenchNodeItem.localMacNodeID ? nil : server.uuidString))
+                              serverID: server == WorkbenchNodeItem.localMacNodeID ? nil : server.uuidString,
+                              isSharedGuestWatch: isSharedGuestWatch))
         }
         for tab in workbenchApp.localTabs.values {
             for session in tab.panes {
@@ -219,7 +220,8 @@ extension AppModel {
                 if case .closeDenied(let reason) = session.lastLifecycleNotice { denial = reason }
                 add(session.core, attachment: session.directoryAttachment, pty: session.hostedPTYSessionID,
                     ref: .init(tabID: tab.id, paneID: session.id),
-                    server: WorkbenchNodeItem.localMacNodeID, failure: failed, denial: denial)
+                    server: WorkbenchNodeItem.localMacNodeID, failure: failed, denial: denial,
+                    isSharedGuestWatch: session.isSharedGuestSession)
             }
         }
         for tab in terminalSessions {
@@ -231,7 +233,8 @@ extension AppModel {
                 if case .closeDenied(let reason) = pane.lastLifecycleNotice { denial = reason }
                 add(pane.core, attachment: pane.directoryAttachment, pty: pane.hostedPTYSessionID,
                     ref: .init(windowID: window, tabID: tab.tabID, paneID: pane.id),
-                    server: pane.server.id, failure: failed, denial: denial)
+                    server: pane.server.id, failure: failed, denial: denial,
+                    isSharedGuestWatch: pane.isSharedGuestSession)
             }
         }
         return (tabs, denials, removals)

@@ -46,6 +46,7 @@ extension AppModel {
                     catalog.notice = reason
                     if let ref = row.openTab, self.directoryCore(ref) === target.core {
                         self.directoryPane(ref)?.showStatusToast(reason)
+                        self.directoryLocalPane(ref)?.host.showStatusToast(reason)
                     }
                 }
             }
@@ -155,7 +156,21 @@ extension AppModel {
             case .terminate:
                 try await service.terminate(ptySessionID: pty, peerNodeID: peer)
                 guard sessionCatalog === catalog else { return }
-                try await removeSessionHistory(current, read: read, target: target.core, action: action)
+                if current.callerRole == .owner && current.hostInfo?.opener.kind == .share {
+                    // Visitor sessions never own local checkpoints or pending removal permits.
+                    // Release ONLY the confirmed watch attachment and remove its display.
+                    if let ref = current.openTab, let core = target.core, directoryCore(ref) === core {
+                        if let pane = directoryPane(ref) {
+                            await pane.detachSinglePane()
+                        } else {
+                            await core.detach()
+                        }
+                        guard sessionCatalog === catalog, directoryCore(ref) === core else { return }
+                        removeDirectoryDisplay(ref)
+                    }
+                } else {
+                    try await removeSessionHistory(current, read: read, target: target.core, action: action)
+                }
             case .revokeShare:
                 guard let share = current.hostInfo?.opener.shareID else { throw MacSessionError.changed }
                 try await meshController.client.revokeShare(shareID: share)
@@ -201,8 +216,13 @@ extension AppModel {
 
     private func openDirectorySession(_ row: TerminalSessionRow, read: AirTTYCheckpointRead?,
                                       action: TerminalSessionAction, in preferred: WorkbenchWindowController?) async throws {
+        let isSharedGuest = (row.callerRole == .owner && row.hostInfo?.opener.kind == .share)
         if let ref = row.openTab {
             guard let core = directoryCore(ref) else { throw MacSessionError.changed }
+            let paneIsSharedGuest = directoryLocalPane(ref)?.isSharedGuestSession
+                ?? directoryPane(ref)?.isSharedGuestSession
+                ?? false
+            guard paneIsSharedGuest == isSharedGuest else { throw MacSessionError.changed }
             if core.isAwaitingDeferredAttach {
                 if let localPane = directoryLocalPane(ref) {
                     let policy = localInitialControlClaimPolicy(for: row, action: action)
@@ -213,7 +233,7 @@ extension AppModel {
                     guard await core.attachIfDeferred() != .revoked else { throw MacSessionError.changed }
                 }
             } else if case .hosted(_, _, let pty) = row.id, core.directoryState == .failed || core.directoryState == .disconnected {
-                let confirmed = core.hostedPTYSessionID == pty
+                let confirmed: AirTTYConfirmedControl? = (!isSharedGuest && core.hostedPTYSessionID == pty)
                     ? AirTTYConfirmedControl(delivered: core.state.controlState, latest: core.state.controlState) : nil
                 let decision = AirTTYPTYControlState.resume(
                     ptySessionID: pty, resumeOffset: 0, archive: nil, confirmed: confirmed)
@@ -231,7 +251,7 @@ extension AppModel {
         }
         guard let server = serverID(for: row), connectionService != nil else { throw MacSessionError.unavailable }
         // An archive reopens as the pane it was: the checkpoint carries the pane's UUID.
-        let id = row.checkpoint.map { TerminalPaneID($0.sessionID) } ?? TerminalPaneID()
+        let id = (!isSharedGuest ? row.checkpoint.map { TerminalPaneID($0.sessionID) } : nil) ?? TerminalPaneID()
         guard remoteTab(containingPane: id) == nil,
               workbenchApp.localPTYSessions[id] == nil else { throw MacSessionError.changed }
         let mode: TerminalRestorationMode
@@ -241,12 +261,13 @@ extension AppModel {
         switch row.id {
         case .hosted(_, let node, let key):
             guard hostNode(for: server) == node else { throw MacSessionError.unavailable }
+            let effectiveRead = isSharedGuest ? nil : read
             let decision = AirTTYPTYControlState.resume(
-                ptySessionID: key, resumeOffset: 0, archive: read?.checkpoint, confirmed: nil)
+                ptySessionID: key, resumeOffset: 0, archive: effectiveRead?.checkpoint, confirmed: nil)
             pty = key
             intent = .restore(decision.resume)
             mode = action == .attach ? .automatic : .deferredAttach
-            leafRead = decision.screen == nil ? nil : read
+            leafRead = (isSharedGuest || decision.screen == nil) ? nil : effectiveRead
         case .direct:
             pty = nil
             intent = .new
@@ -254,25 +275,47 @@ extension AppModel {
             leafRead = read
         }
         let local = server == WorkbenchNodeItem.localMacNodeID
-        let initialControlClaim: InitialControlClaimPolicy = local
+        let initialControlClaim: InitialControlClaimPolicy = (local && !isSharedGuest)
             ? localInitialControlClaimPolicy(for: row, action: action)
             : .never
         let leaf = MacColdRestorePlan.LeafPlan(sessionID: id, serverID: server, isLocal: local, instanceNumber: 1,
             splitPaneSlot: 0, localDirectory: leafRead?.checkpoint?.workingDirectory, checkpointRead: leafRead,
             openIntent: intent, restorationMode: mode, ptySessionID: pty,
-            initialControlClaim: initialControlClaim)
+            initialControlClaim: initialControlClaim, isSharedGuestSession: isSharedGuest)
         let ref: TerminalOpenTabRef
         if local {
             guard let tabID = restoreLocalLeaf(leaf, trigger: .request) else { throw MacSessionError.changed }
             ref = .init(tabID: tabID, paneID: id)
         } else {
-            guard let pane = makeTerminalSession(for: server, explicitID: id) else { throw MacSessionError.unavailable }
+            guard let pane = makeTerminalSession(for: server, explicitID: id, isSharedGuestSession: isSharedGuest) else {
+                throw MacSessionError.unavailable
+            }
             pane.attachmentTrigger = .request
             pane.startRestored(read: leafRead, intent: intent, restorationMode: mode)
             ref = .init(tabID: pane.tabID, paneID: pane.id)
         }
         try focusDirectoryTab(ref, in: preferred)
         persistWorkspaceLayoutManifest()
+    }
+
+    func canTerminateSharedGuestPane(_ paneID: TerminalPaneID) -> Bool {
+        directoryRows.contains { $0.openTab?.paneID == paneID && $0.actions.contains(.terminate) }
+    }
+
+    func requestTerminateSharedGuestPane(_ paneID: TerminalPaneID, in window: NSWindow?) {
+        guard let row = directoryRows.first(where: {
+            $0.openTab?.paneID == paneID && $0.actions.contains(.terminate)
+        }) else {
+            let reason = "访客会话已结束或不可中断。"
+            sessionCatalog.notice = reason
+            if let local = workbenchApp.localPTYSessions[paneID] {
+                local.host.showStatusToast(reason)
+            } else if let remote = remoteTab(containingPane: paneID)?.splitContainer.session(for: paneID) {
+                remote.showStatusToast(reason)
+            }
+            return
+        }
+        requestManagement(.terminate, row: row, in: window)
     }
 
     private func unopenedArchive(_ row: TerminalSessionRow) async throws -> AirTTYCheckpointRead? {

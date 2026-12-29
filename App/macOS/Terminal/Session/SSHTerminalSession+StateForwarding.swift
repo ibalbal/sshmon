@@ -110,6 +110,22 @@ extension SSHTerminalSession {
     var shellReplacedNotice: Bool { core?.state.shellReplacedNotice == true }
     var detectedLocalhostPort: Int? { core?.state.detectedLocalhostPort }
 
+    var isLiveAttached: Bool {
+        guard !isDemo, let state = core?.state, !state.isHistoryOnly, case .attached = state.link else {
+            return false
+        }
+        return true
+    }
+
+    var isControllerAttached: Bool {
+        guard isLiveAttached else { return false }
+        return core?.state.controlState?.role == .controller
+    }
+
+    var isTerminateSharedGuestAvailable: Bool {
+        onTerminateSharedGuest != nil && (canTerminateSharedGuest?() ?? true)
+    }
+
     var isObserverReadOnly: Bool {
         guard !isDemo, let state = core?.state, !state.isHistoryOnly, case .attached = state.link else {
             return false

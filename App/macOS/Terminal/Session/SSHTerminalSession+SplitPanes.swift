@@ -29,11 +29,12 @@ extension SSHTerminalSession {
     func makeCompanionSplitSession(
         for targetServer: ServerDefinition? = nil,
         paneSlot: Int = 1,
-        explicitID: TerminalPaneID? = nil
+        explicitID: TerminalPaneID? = nil,
+        isSharedGuestSession: Bool = false
     ) -> SSHTerminalSession {
         let resolvedServer = targetServer ?? server
         let companion: SSHTerminalSession
-        if let customBuilt = crossServerSessionFactory?(resolvedServer, paneSlot, explicitID) {
+        if let customBuilt = crossServerSessionFactory?(resolvedServer, paneSlot, explicitID, isSharedGuestSession) {
             companion = customBuilt
         } else {
             let effectiveJump = (resolvedServer.id == server.id) ? storedJumpHost : nil
@@ -48,9 +49,10 @@ extension SSHTerminalSession {
                 ensureMeshDaemonReady: ensureMeshDaemonReadyProvider,
                 appearanceStore: appearanceStore,
                 checkpoints: checkpoints,
-                checkpointingProvider: checkpointingProvider,
+                checkpointingProvider: isSharedGuestSession ? nil : checkpointingProvider,
                 hostingResolverProvider: hostingResolverProvider,
-                closeConfirmation: closeConfirmation
+                closeConfirmation: closeConfirmation,
+                isSharedGuestSession: isSharedGuestSession
             )
         }
         if crossServerSessionFactory == nil && resolvedServer.id == server.id {

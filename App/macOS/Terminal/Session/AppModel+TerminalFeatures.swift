@@ -10,6 +10,16 @@ extension AppModel {
         installGlobalTerminalFocusHandlersIfNeeded()
         let ownerSessionID = session.id.rawValue  // port-forward owner token
         bindManagement(to: session.terminal)
+        if session.isSharedGuestSession {
+            let paneID = session.id
+            session.canTerminateSharedGuest = { [weak self] in
+                self?.canTerminateSharedGuestPane(paneID) ?? false
+            }
+            session.onTerminateSharedGuest = { [weak self, weak session] in
+                guard let self, let session else { return }
+                self.requestTerminateSharedGuestPane(session.id, in: session.terminal.window)
+            }
+        }
 
         session.sftpSessionProvider = { [weak self] in
             self?.sftpSession(for: hostID)
@@ -33,8 +43,10 @@ extension AppModel {
         session.onCleanupEphemeralPortForwards = { [weak self] in
             _ = self?.cleanupEphemeralLocalPortForwards(for: hostID, ownerSessionID: ownerSessionID)
         }
-        session.crossServerSessionFactory = { [weak self] targetServer, _, explicitID in
-            self?.makeDetachedSplitCompanionSession(for: targetServer.id, explicitID: explicitID)
+        session.crossServerSessionFactory = { [weak self] targetServer, _, explicitID, isSharedGuest in
+            self?.makeDetachedSplitCompanionSession(
+                for: targetServer.id, explicitID: explicitID, isSharedGuestSession: isSharedGuest
+            )
         }
         session.onTerminalNotification = { [weak self] payload in
             guard let self else { return }
@@ -60,7 +72,11 @@ extension AppModel {
         }
     }
 
-    func makeDetachedSplitCompanionSession(for hostID: UUID, explicitID: TerminalPaneID? = nil) -> SSHTerminalSession? {
+    func makeDetachedSplitCompanionSession(
+        for hostID: UUID,
+        explicitID: TerminalPaneID? = nil,
+        isSharedGuestSession: Bool = false
+    ) -> SSHTerminalSession? {
         guard !isShuttingDown, let state = states[hostID] else { return nil }
         let instance = (nextTerminalInstanceByHost[hostID] ?? 0) + 1
         nextTerminalInstanceByHost[hostID] = instance
@@ -79,14 +95,15 @@ extension AppModel {
             appearanceStore: terminalAppearanceStore,
             checkpoints: terminalCheckpointStore,
             checkpointingProvider: { [weak self] in
-                self?.trustedIdentityProvider.checkpointContext(for: serverDef)
+                isSharedGuestSession ? nil : self?.trustedIdentityProvider.checkpointContext(for: serverDef)
             },
             hostingResolverProvider: { [weak self] in
                 let isDirect = !(self?.meshController.usesInProcessEngine ?? true)
                 return self?.trustedIdentityProvider.hostingResolver(for: serverDef, isDirectDaemon: isDirect)
                     ?? MacTerminalHostingResolver(isDirectDaemon: false, expectedPeerNodeID: serverDef.isPeerSelfHost ? serverDef.peerNodeID : nil)
             },
-            closeConfirmation: terminalCloseConfirmation
+            closeConfirmation: terminalCloseConfirmation,
+            isSharedGuestSession: isSharedGuestSession
         )
         companion.didConnect = { [weak self] in
             self?.start(hostID, automatic: true, reveal: false)

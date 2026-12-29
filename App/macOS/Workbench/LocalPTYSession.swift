@@ -17,6 +17,9 @@ final class LocalPTYSession: Identifiable {
     let launchCommand: String?
     let agentKind: WorkbenchAgentKind?
     let isDemo: Bool
+    let isSharedGuestSession: Bool
+    var onTerminateSharedGuest: (@MainActor () -> Void)?
+    @ObservationIgnored var canTerminateSharedGuest: (@MainActor () -> Bool)?
     private(set) var directoryAttachment: TerminalOpenTab.Attachment?
     var attachmentTrigger: MacAttachmentTrigger = .selection
     let controller: AirTTYLocalPTYSessionController
@@ -75,7 +78,8 @@ final class LocalPTYSession: Identifiable {
         checkpoints: TerminalCheckpointStore,
         checkpointing: TerminalCheckpointContext? = nil,
         isDirectDaemon: Bool = true,
-        initialSize: TerminalSize = TerminalSize(cols: 80, rows: 24)
+        initialSize: TerminalSize = TerminalSize(cols: 80, rows: 24),
+        isSharedGuestSession: Bool = false
     ) {
         self.id = id
         self.launchRequest = request
@@ -85,6 +89,7 @@ final class LocalPTYSession: Identifiable {
         self.agentKind = request.preset.agentKind
             ?? request.resolvedCommand.flatMap { AppModel.inferAgentKind(from: $0) }
         self.isDemo = isDemo
+        self.isSharedGuestSession = isSharedGuestSession
         self.isDarkAppearance = isDark
         self.appearanceStore = appearanceStore
         self.host = MacTerminalHostBinding(
@@ -115,7 +120,7 @@ final class LocalPTYSession: Identifiable {
             displayName: fallbackTitle,
             appearanceStore: appearanceStore,
             checkpoints: checkpoints,
-            checkpointing: isDemo ? nil : checkpointing,
+            checkpointing: (isDemo || isSharedGuestSession) ? nil : checkpointing,
             hostingResolver: AirTTYLocalPTYHostingResolver(isDirectDaemon: effectiveDirectDaemon),
             connectionService: effectiveService,
             launcher: effectiveLauncher,
@@ -161,6 +166,12 @@ final class LocalPTYSession: Identifiable {
     var isConnecting: Bool { !isDemo && controller.isConnecting }
     var isHistoryOnly: Bool { controller.isHistoryOnly || (attachmentTrigger == .request && isAwaitingDeferredAttach) }
     var isObserverReadOnly: Bool { !isDemo && controller.isObserverReadOnly }
+    var isControllerAttached: Bool {
+        !isDemo && controller.isAttached && controller.state?.isHistoryOnly != true && controller.state?.controlState?.role == .controller
+    }
+    var isTerminateSharedGuestAvailable: Bool {
+        onTerminateSharedGuest != nil && (canTerminateSharedGuest?() ?? true)
+    }
     var isAwaitingInitialControlClaim: Bool { !isDemo && controller.isAwaitingInitialControlClaim }
     var isRequestingControl: Bool { controller.isRequestingControl }
     var isCreationAbandoned: Bool { controller.isCreationAbandoned }
@@ -211,10 +222,16 @@ final class LocalPTYSession: Identifiable {
         case .reconnecting(let attempt, _): return "正在重连本机终端（第 \(attempt) 次）…"
         case .daemonRestarting: return "本地后台服务正在重启…"
         case .attached:
-            if isObserverReadOnly && !isAwaitingInitialControlClaim {
-                if let holder = state.controllerDeviceName, !holder.isEmpty {
-                    return "正在旁观 · 只读（\(holder) 控制中）"
+            if isSharedGuestSession {
+                if isControllerAttached { return "共享访客 · 本机已接管" }
+                if isObserverReadOnly {
+                    if let holder = state.controllerDeviceName, !holder.isEmpty { return "共享访客 · 正在旁观（\(holder)）" }
+                    return "共享访客 · 正在旁观"
                 }
+                return "共享访客 · 正在确认控制状态…"
+            }
+            if isObserverReadOnly && !isAwaitingInitialControlClaim {
+                if let holder = state.controllerDeviceName, !holder.isEmpty { return "正在旁观 · 只读（\(holder) 控制中）" }
                 return "正在旁观 · 只读"
             }
             return "本地后台运行中"
@@ -246,10 +263,7 @@ final class LocalPTYSession: Identifiable {
 
     func start(additionalEnv: [String: String] = [:], injectHookEnv: Bool = false) {
         brokerTurnState = nil
-        if isDemo {
-            startDemoTransport()
-            return
-        }
+        if isDemo { startDemoTransport(); return }
         controller.start(request: buildLaunchRequest(additionalEnv: additionalEnv, injectHookEnv: injectHookEnv))
         syncTerminalDriverBinding()
     }
@@ -257,10 +271,7 @@ final class LocalPTYSession: Identifiable {
     /// Restarts the hosted PTY while keeping `self.id` as the single owner of pane & Hook UUID.
     func restart(additionalEnv: [String: String] = [:], injectHookEnv: Bool = false) {
         brokerTurnState = nil
-        if isDemo {
-            startDemoTransport()
-            return
-        }
+        if isDemo { startDemoTransport(); return }
         controller.restart(request: buildLaunchRequest(additionalEnv: additionalEnv, injectHookEnv: injectHookEnv))
         syncTerminalDriverBinding()
     }
@@ -268,14 +279,9 @@ final class LocalPTYSession: Identifiable {
     private func startDemoTransport() {
         let initialSize = currentTerminalSize
         let demoTransport = DemoTerminalPTYTransport(
-            scenario: .localPreview(directory: directory, launchCommand: launchCommand),
-            initialSize: initialSize
+            scenario: .localPreview(directory: directory, launchCommand: launchCommand), initialSize: initialSize
         )
-        controller.startCustomTransport(
-            demoTransport,
-            hostingResolver: DemoTerminalHostingResolver(),
-            size: initialSize
-        )
+        controller.startCustomTransport(demoTransport, hostingResolver: DemoTerminalHostingResolver(), size: initialSize)
         syncTerminalDriverBinding()
     }
 
@@ -318,9 +324,9 @@ final class LocalPTYSession: Identifiable {
             resumeOffset: resumeOffset,
             labels: labels,
             size: currentTerminalSize,
-            checkpointRead: checkpointRead,
+            checkpointRead: isSharedGuestSession ? nil : checkpointRead,
             restorationMode: restorationMode,
-            initialControlClaim: initialControlClaim
+            initialControlClaim: isSharedGuestSession ? .never : initialControlClaim
         )
         syncTerminalDriverBinding()
     }
@@ -332,7 +338,7 @@ final class LocalPTYSession: Identifiable {
 
     @discardableResult
     func attachIfDeferred(initialControlClaim: InitialControlClaimPolicy) async -> AirTTYTerminalStartResult {
-        await controller.attachIfDeferred(initialControlClaim: initialControlClaim)
+        await controller.attachIfDeferred(initialControlClaim: isSharedGuestSession ? .never : initialControlClaim)
     }
 
     func retryAttach() { controller.retryAttach(); syncTerminalDriverBinding() }
