@@ -162,7 +162,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         XCTAssertEqual(TerminalSplitTree.maxLeaves, 8)
 
         var factoryCalls = 0
-        primary.crossServerSessionFactory = { resolvedServer, _, explicitID in
+        primary.crossServerSessionFactory = { resolvedServer, _, explicitID, _ in
             factoryCalls += 1
             return SSHTerminalSession(id: explicitID ?? TerminalPaneID(), server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
@@ -175,7 +175,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
 
         // Duplicate UUID matching primary must be rejected without wiring, starting, or storing.
         var duplicatePrimary: SSHTerminalSession?
-        primary.crossServerSessionFactory = { resolvedServer, _, _ in
+        primary.crossServerSessionFactory = { resolvedServer, _, _, _ in
             factoryCalls += 1
             let dup = SSHTerminalSession(id: primary.id, server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
             duplicatePrimary = dup
@@ -190,7 +190,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
 
         // Restore normal factory and split up to 8 leaves (7 companions).
         factoryCalls = 0
-        primary.crossServerSessionFactory = { resolvedServer, _, explicitID in
+        primary.crossServerSessionFactory = { resolvedServer, _, explicitID, _ in
             factoryCalls += 1
             return SSHTerminalSession(id: explicitID ?? TerminalPaneID(), server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
@@ -218,7 +218,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         XCTAssertEqual(container.paneCount, 7)
 
         var duplicateCompanion: SSHTerminalSession?
-        primary.crossServerSessionFactory = { resolvedServer, _, _ in
+        primary.crossServerSessionFactory = { resolvedServer, _, _, _ in
             let dup = SSHTerminalSession(id: survivor.id, server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
             duplicateCompanion = dup
             return dup
@@ -235,7 +235,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         primary.splitContainer.requestClosePane(primary.id)
         XCTAssertEqual(container.paneCount, 6)
         XCTAssertNil(container.session(for: primary.id))
-        primary.crossServerSessionFactory = { resolvedServer, _, _ in
+        primary.crossServerSessionFactory = { resolvedServer, _, _, _ in
             SSHTerminalSession(id: primary.id, server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
         let returned = try XCTUnwrap(container.split(axis: .horizontal))

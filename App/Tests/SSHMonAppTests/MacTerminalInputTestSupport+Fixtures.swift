@@ -417,8 +417,8 @@ func makeRealCoreForInputTests(
         platformCallbacks: callbacks
     )
     core.start()
-    try await waitUntilMainActor("core attached") {
-        if case .attached = core.state.link { return true }
+    try await waitUntilMainActor("core attached with control role") {
+        if case .attached = core.state.link, core.state.controlState?.role == role { return true }
         return false
     }
     return (core, transport, appearance, checkpoints, tempDir)

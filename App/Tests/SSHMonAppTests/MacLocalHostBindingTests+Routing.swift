@@ -297,9 +297,10 @@ extension MacLocalHostBindingTests {
         )
         let controller = NSHostingController(rootView: slot)
         let hosting = controller.view
-        let width: CGFloat = 960
-        hosting.frame.size.width = width
-        let height = max(hosting.fittingSize.height, 44)
+        let fitting = hosting.fittingSize
+        let width = max(fitting.width, 320)
+        let height = max(fitting.height, 44)
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled],

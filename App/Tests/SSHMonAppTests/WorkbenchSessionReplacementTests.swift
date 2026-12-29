@@ -73,7 +73,7 @@ extension MacColdRestoreAndLifecycleTests {
         let (model, tab) = try await demoLocalTab(panes: 3)
         let old = tab.leafIDs[0]
         try await model.startShellReplacing(.init(tabID: tab.id, paneID: old), on: localMac, in: nil)
-        let record = tab.layoutRecord
+        let record = try XCTUnwrap(tab.layoutRecord)
         XCTAssertEqual(record.leaves.map(\.sessionID), tab.leafIDs)
         XCTAssertFalse(record.leaves.contains { $0.sessionID == old })
         XCTAssertEqual(record.tabID, tab.id)

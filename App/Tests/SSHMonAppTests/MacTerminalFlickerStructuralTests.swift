@@ -406,7 +406,17 @@ final class MacTerminalFlickerStructuralTests: XCTestCase {
         try await waitForAirTTYTerminalState("local observer matched") { local.viewportFit == .matched }
         localHost.layoutSubtreeIfNeeded()
         let localFrameMatched = local.terminal.frame
-        XCTAssertLessThan(localFrameMatched.height, narrowRect.height - 20, "Local observer banner must be visible in top chrome")
+        if case .observer = WorkbenchLocalTerminalPane.resolvePrimaryBanner(for: local) {
+            // Expected floating observer capsule is active.
+        } else {
+            XCTFail("Expected floating observer banner to remain active")
+        }
+        XCTAssertEqual(
+            localFrameMatched.height,
+            narrowRect.height - 8,
+            accuracy: 0.5,
+            "Floating observer capsule must never shrink terminal canvas height"
+        )
 
         await fakeLocal.inject(.outputSize(cols: 200, rows: 60, atOffset: 0))
         try await waitForAirTTYTerminalState("local observer mismatched") {

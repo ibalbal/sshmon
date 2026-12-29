@@ -271,12 +271,14 @@ extension MacColdRestoreAndLifecycleTests {
         try await waitForAirTTYTerminalState("SSE adds local visitor") { model.directoryRows.count == 2 }
         for row in model.directoryRows {
             guard case .hosted(_, let host, _) = row.id else { return XCTFail("Expected hosted") }
-            let expected: Set<TerminalSessionAction> = host == "peer" ? [.terminate] : [.terminate, .revokeShare]
+            let expected: Set<TerminalSessionAction> = host == "peer"
+                ? [.attach, .terminate]
+                : [.attach, .terminate, .revokeShare]
             XCTAssertEqual(Set(model.commands(for: row, in: nil).map(\.action)), expected)
         }
         let menu = MacSessionMenuBar(model: model)
         menu.menuNeedsUpdate(menu)
-        XCTAssertEqual(menu.items.map { $0.submenu?.items.count ?? 0 }.sorted(), [1, 2])
+        XCTAssertEqual(menu.items.map { $0.submenu?.items.count ?? 0 }.sorted(), [2, 3])
         XCTAssertTrue(h.service.openedPTYRequests.isEmpty)
         await model.shutdown()
     }

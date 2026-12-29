@@ -100,29 +100,91 @@ final class TerminalSessionDirectoryTests: XCTestCase {
         }
     }
 
-    func testOwnerManagingVisitorCannotReadEvenWithLocalCollision() throws {
-        for (node, share, expected) in [("mac", "s" as String?, Actions([.terminate, .revokeShare])),
-                                       ("mac", nil, [.terminate]), ("peer", "s", [.terminate])] {
+    func testOwnerManagingVisitorSupportsWatchTabWithStrictCheckpointIsolation() throws {
+        // 1. Unopened live visitor session (even with a colliding owner tab, owner archive, AND owner removal failure)
+        //    exposes .attach + .terminate (+ .revokeShare on localDaemon) and NEVER exposes owner tab/archive/failure.
+        for (node, share, expected) in [
+            ("mac", "s" as String?, Actions([.attach, .terminate, .revokeShare])),
+            ("mac", nil, [.attach, .terminate]),
+            ("peer", "s", [.attach, .terminate])
+        ] {
             let id = key(node)
+            let collidingOwnerTab = TerminalOpenTab(key: id, ref: ref, state: .disconnected, attachedAt: nil, isSharedGuestWatch: false)
             let result = rows([node: .listed(.owner, [info(shared: true, shareID: share)], requestedAt: instant)],
-                              tabs: [.init(key: id, ref: ref, state: .attached, attachedAt: instant)], archives: [archive(id)])
+                              tabs: [collidingOwnerTab], archives: [archive(id)],
+                              failures: [id: .init(hostExitConfirmed: true)])
             let row = try XCTUnwrap(result[.active]?.first)
             XCTAssertEqual(row.actions, expected)
-            XCTAssertNil(row.openTab)
+            XCTAssertEqual(row.liveness, .live)
+            XCTAssertNil(row.openTab, "Colliding owner pane must never be attached to a visitor row")
             XCTAssertNil(row.checkpoint)
+            XCTAssertNil(row.removalFailure)
             XCTAssertNil(result[.lastScreen]?.first)
+        }
+
+        // 2. Open watch tab (`isSharedGuestWatch: true`) exposes .focus + .closeDisplay + .terminate (+ .revokeShare),
+        //    never .forgetHistory / .rename / .detach, and still isolates owner checkpoints & failures.
+        for (node, share, expected) in [
+            ("mac", "s" as String?, Actions([.focus, .closeDisplay, .terminate, .revokeShare])),
+            ("mac", nil, [.focus, .closeDisplay, .terminate]),
+            ("peer", "s", [.focus, .closeDisplay, .terminate])
+        ] {
+            let id = key(node)
+            let watchTab = TerminalOpenTab(key: id, ref: ref, state: .attached, attachedAt: instant, isSharedGuestWatch: true)
+            let result = rows([node: .listed(.owner, [info(shared: true, shareID: share)], requestedAt: instant)],
+                              tabs: [watchTab], archives: [archive(id)],
+                              failures: [id: .init(hostExitConfirmed: false)])
+            let row = try XCTUnwrap(result[.active]?.first)
+            XCTAssertEqual(row.actions, expected)
+            XCTAssertEqual(row.openTab, ref)
+            XCTAssertNil(row.checkpoint)
+            XCTAssertNil(row.removalFailure)
+            XCTAssertNil(result[.lastScreen]?.first)
+        }
+
+        // 3. Disconnected or failed open watch tab while guest PTY is still live also exposes .attach to reconnect.
+        for state in [TerminalOpenTab.State.disconnected, .failed] {
+            let id = key("mac")
+            let watchTab = TerminalOpenTab(key: id, ref: ref, state: state, attachedAt: nil, isSharedGuestWatch: true)
+            let result = rows(["mac": .listed(.owner, [info(shared: true, shareID: "s")], requestedAt: instant)],
+                              tabs: [watchTab], archives: [archive(id)])
+            let row = try XCTUnwrap(result[.active]?.first)
+            XCTAssertEqual(row.actions, [.focus, .closeDisplay, .attach, .terminate, .revokeShare])
+            XCTAssertEqual(row.openTab, ref)
+            XCTAssertNil(row.checkpoint)
         }
     }
 
     func testVisitorExitDoesNotExposeLocalHistoryOrOfferAnotherTermination() throws {
-        let result = rows(["peer": .listed(.owner, [info(shared: true, exited: true)], requestedAt: instant)],
-                          tabs: [.init(key: key(), ref: ref, state: .exited(exitCode: 8), attachedAt: nil)],
-                          archives: [archive(key())])
-        let row = try XCTUnwrap(result[.lastScreen]?.first)
-        XCTAssertEqual(row.liveness, .ended(exitCode: 7))
-        XCTAssertEqual(row.actions, [])
-        XCTAssertNil(row.checkpoint)
-        XCTAssertNil(row.openTab)
+        // Without an open watch tab, exited visitor exposes neither history nor termination.
+        let closed = rows(["peer": .listed(.owner, [info(shared: true, exited: true)], requestedAt: instant)],
+                          tabs: [], archives: [archive(key())])
+        let closedRow = try XCTUnwrap(closed[.lastScreen]?.first)
+        XCTAssertEqual(closedRow.liveness, .ended(exitCode: 7))
+        XCTAssertEqual(closedRow.actions, [])
+        XCTAssertNil(closedRow.checkpoint)
+        XCTAssertNil(closedRow.openTab)
+
+        // With an open watch tab, host can focus/close the watch display only, never terminate or read owner checkpoints.
+        let watched = rows(["peer": .listed(.owner, [info(shared: true, exited: true)], requestedAt: instant)],
+                           tabs: [.init(key: key(), ref: ref, state: .exited(exitCode: 7), attachedAt: nil, isSharedGuestWatch: true)],
+                           archives: [archive(key())])
+        let watchedRow = try XCTUnwrap(watched[.lastScreen]?.first)
+        XCTAssertEqual(watchedRow.liveness, .ended(exitCode: 7))
+        XCTAssertEqual(watchedRow.actions, [.focus, .closeDisplay])
+        XCTAssertNil(watchedRow.checkpoint)
+        XCTAssertEqual(watchedRow.openTab, ref)
+
+        // After host list drops the exited visitor record altogether, the still-open watch tab MUST remain
+        // visitor-scoped ([.focus, .closeDisplay] ONLY) and never degrade into owner history/reconnect actions.
+        let dropped = rows(["peer": .listed(.owner, [], requestedAt: instant + .seconds(1))],
+                           tabs: [.init(key: key(), ref: ref, state: .attached, attachedAt: instant, isSharedGuestWatch: true)],
+                           archives: [archive(key())])
+        let droppedRow = try XCTUnwrap(dropped[.lastScreen]?.first)
+        XCTAssertEqual(droppedRow.liveness, .ended(exitCode: nil))
+        XCTAssertEqual(droppedRow.actions, [.focus, .closeDisplay])
+        XCTAssertNil(droppedRow.checkpoint)
+        XCTAssertEqual(droppedRow.openTab, ref)
     }
 
     func testGuestScopeAndUnverifiedHosts() {
